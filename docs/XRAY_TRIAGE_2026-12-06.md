@@ -105,3 +105,11 @@ The critic found four more problems, all fixed with red tests first:
   - the live stats line escapes its numbers;
   - the never-shown loading banner is removed.
 - Suite: 1016 passed, exit 0.
+
+## Round 6: docstrings
+
+All 31 XRAY-DOC-MISSING findings are fixed, each written by hand from the code (the three CLI `main`s checked against their full bodies). Rescan: DOC-MISSING 0. `xray4 diff` against the baseline: 147 still open + 68 "new" = 215 (from 304). Every "new" one has been checked:
+- 43 XRAY-ORPHAN-ROUTE: the known FP (`BACKEND + '/__…'` is not resolved), reported as new only because the lines moved.
+- 2 JS-SEC-001: moved sinks (FP class 6).
+- 2 XRAY-TWIN: `_handle_results_get`/`_handle_feedback_get` and discover/scout share a 14-node "parse the query, answer JSON" shape for different routes. Intended.
+- 3 SEC-008 in `tests/test_adk_optimizer.py`: `api_key="test-key"` passed to a fake ADK. FP class 7 (a dummy literal in a test, flagged by parameter name). Sent to the X_Ray_v4 notes.

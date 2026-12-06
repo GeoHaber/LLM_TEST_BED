@@ -170,6 +170,7 @@ def check_correctness(response_text, expected):
 
 
 def main():
+    """Ask each question of all models through the running backend and print them ranked by judge score."""
     print("Fetching models from backend...")  # xray: ignore[PY-004]
     models, judge = get_models()
     if len(models) < 14:

@@ -40,6 +40,7 @@ SKIP_PATTERNS = ("mmproj", "embed", "ggml-model")  # skip non-text models
 
 
 def discover_models():
+    """(size, path) of each loadable GGUF in MODEL_DIR, smallest first."""
     models = []
     for f in Path(MODEL_DIR).glob("*.gguf"):
         name = f.name.lower()
@@ -51,6 +52,7 @@ def discover_models():
 
 
 def mem_info():
+    """A one-line RAM usage summary."""
     if psutil:
         m = psutil.virtual_memory()
         return f"RAM: {m.used / 1024**3:.1f}/{m.total / 1024**3:.1f} GB ({m.percent}%)"
@@ -93,6 +95,7 @@ def run_single_inference(adapter, model_path, model_idx):
 
 
 def main():
+    """Load 2, 4, 6 … models at once, run them in parallel, and log time and RAM per batch."""
     models = discover_models()
     print(f"\n{'=' * 70}")  # xray: ignore[PY-004]
     print("  PARALLEL MODEL STRESS TEST")  # xray: ignore[PY-004]

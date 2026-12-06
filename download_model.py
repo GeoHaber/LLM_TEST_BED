@@ -267,6 +267,8 @@ def _install_line_logged_tqdm() -> Any:
     _Base = fd.tqdm
 
     class _LineLoggedTqdm(_Base):  # type: ignore[misc,valid-type]
+        """tqdm that also prints a plain line per 1% or 8 MB, for logs without a terminal."""
+
         __slots__ = ("_zenai_last_log_pct", "_zenai_last_log_n")
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -277,6 +279,7 @@ def _install_line_logged_tqdm() -> Any:
             self._zenai_last_log_n = 0
 
         def update(self, n: int = 1) -> Any:
+            """Advance the bar, and print a progress line when enough has changed."""
             r = super().update(n)
             total = self.total
             n_done = int(getattr(self, "n", 0) or 0)
@@ -311,6 +314,7 @@ def _download_heartbeat() -> Iterator[threading.Event]:
     stop = threading.Event()
 
     def _run() -> None:
+        """Print a still-downloading line (after 30 s, then every 60 s) until *stop* is set."""
         t0 = time.monotonic()
         # First ping a bit sooner — common case: slow first chunk still shows 0%%.
         first = 30.0
@@ -352,6 +356,7 @@ def resolve_repo_and_file(args: argparse.Namespace) -> tuple[str, str]:
 
 
 def main() -> int:
+    """Command line: download the chosen preset (or MODEL_REPO_ID) into MODEL_CACHE_DIR (default ./models)."""
     parser = argparse.ArgumentParser(
         description="Download a GGUF model for ZenAIos (llama-cpp / chat).",
         epilog=f"Default preset: {DEFAULT_PRESET}. Set MODEL_REPO_ID (+ optional MODEL_FILENAME) to override.",

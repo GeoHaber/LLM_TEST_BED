@@ -197,6 +197,7 @@ _PERF_PROFILES = {
 
 
 def _normalize_perf_profile(name: str | None) -> str:
+    """A known performance profile name; anything else means "balanced"."""
     profile = str(name or "balanced").strip().lower()
     return profile if profile in _PERF_PROFILES else "balanced"
 
@@ -307,6 +308,7 @@ def _get_or_load_model(
     )
 
     def _loader():
+        """Build the Llama instance (called by the cache on a miss)."""
         n_threads = n_threads_override or int(
             os.environ.get("LLM_THREADS", str(max(2, (os.cpu_count() or 4) // 2)))
         )
@@ -1117,6 +1119,7 @@ class _RateLimiter:
         self._hits: dict[str, list[float]] = {}  # ip → [timestamps]
 
     def allow(self, ip: str) -> bool:
+        """Record a request from *ip*; False when it is over the limit for the window."""
         now = time.time()
         cutoff = now - self._window
         with self._lock:
@@ -1130,6 +1133,7 @@ class _RateLimiter:
             return True
 
     def remaining(self, ip: str) -> int:
+        """How many more requests *ip* may make in the current window."""
         now = time.time()
         cutoff = now - self._window
         with self._lock:
@@ -1443,6 +1447,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     # ── CORS preflight ────────────────────────────────────────────────────────
     def do_OPTIONS(self) -> None:
+        """Answer a CORS preflight."""
         try:
             self.send_response(204)
             self._cors_headers()
@@ -1464,6 +1469,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": str(e)})
 
     def _route_get(self) -> None:
+        """Send a GET to the handler for its path."""
         if self.path == "/__system-info":
             self._handle_system_info()
         elif self.path == "/__health":
@@ -1580,6 +1586,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         return self.client_address[0] if self.client_address else "unknown"
 
     def _route_post(self) -> None:
+        """Parse the JSON body, apply the rate limit, and send a POST to its handler."""
         try:
             content_length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_length).decode("utf-8")
@@ -1654,6 +1661,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     # ── Handlers ─────────────────────────────────────────────────────────────
     def _handle_system_info(self) -> None:
+        """GET /__system-info: hardware, llama.cpp build and the scanned models."""
         try:
             info = get_system_info_cached(self.model_dirs)
             self._send_json(200, info)
@@ -1799,6 +1807,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         disconnected = False
 
         def _sse(event: str, payload: dict) -> None:
+            """Write one SSE event; after a disconnect, write nothing more."""
             nonlocal disconnected
             if disconnected:
                 return
@@ -2038,6 +2047,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         return responses
 
     def _handle_chat(self, data: dict) -> None:
+        """POST /__chat: one chat turn with a local model from the model folders."""
         model_path = data.get("model_path", "").strip()
         if not model_path or not os.path.isfile(model_path):
             self._send_json(400, {"error": "Model file not found"})
@@ -2548,6 +2558,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         session["sse_events"] = []  # buffer for SSE streaming
 
         def _run():
+            """Run the optimization loop on a worker thread, recording events in the session."""
             try:
                 optimizer = skill_optimizer.create_optimizer(
                     model_path=model_path or "",
@@ -2555,6 +2566,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 )
 
                 def callback(event):
+                    """Record one optimizer event for the SSE stream and status polling."""
                     session["sse_events"].append(event)
                     # Track experiments for status polling
                     if event["type"] == "baseline":
@@ -2736,6 +2748,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         )
 
     def _cors_headers(self) -> None:
+        """Add CORS headers; only localhost pages get an allow-origin."""
         origin = self.headers.get("Origin", "")
         # Only localhost pages (any port) may call cross-origin. Same-origin needs
         # no header. "null" is refused: it is file:// but also any sandboxed iframe.
@@ -2746,6 +2759,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _send_json(self, status: int, data: Any) -> None:
+        """Send *data* as a JSON response; a client that already left is ignored."""
         try:
             body = json.dumps(data).encode("utf-8")
             self.send_response(status)
@@ -2758,6 +2772,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             pass  # Client disconnected before response was sent
 
     def log_message(self, format, *args):
+        """Log a request, dropping the noise from clients that disconnected."""
         msg = format % args
         if any(
             k in msg for k in ("ConnectionAbortedError", "BrokenPipeError", "ConnectionResetError")
@@ -2770,6 +2785,7 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
     """Background download worker — updates _download_jobs[job_id]."""
 
     def _upd(**kw):
+        """Update this download job's status under the lock."""
         with _download_lock:
             _download_jobs[job_id].update(kw)
 
@@ -2797,6 +2813,7 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
             _upd(state="downloading", progress=10, message=f"Connecting to {filename}…")
 
             def _reporthook(block_num, block_size, total_size):
+                """urlretrieve progress callback: report percent done (capped at 99 until finished)."""
                 if total_size > 0:
                     pct = min(99, int(block_num * block_size * 100 / total_size))
                     _upd(progress=pct, message=f"Downloading {filename}… {pct}%")
@@ -2852,6 +2869,7 @@ def _run_install(job_id: str, pip_cmd: str) -> None:
     import sys as _sys
 
     def _upd(**kw):
+        """Update this install job's status under the lock."""
         with _install_lock:
             _install_jobs[job_id].update(kw)
 
@@ -3089,6 +3107,7 @@ def run_server(port: int = 8123) -> None:
     # Warm up the system-info cache in a background thread so the first
     # browser request returns instantly instead of waiting for GPU/CPU detection.
     def _warm_cache():
+        """Fill the system-info cache in the background so the first page load is fast."""
         try:
             get_system_info_cached(ComparatorHandler.model_dirs)
             print("[cache] system-info warm-up done")  # xray: ignore[PY-004]
@@ -3101,6 +3120,7 @@ def run_server(port: int = 8123) -> None:
     import signal
 
     def _shutdown(signum, frame):
+        """Stop the server cleanly on SIGINT/SIGTERM."""
         print(
             f"\n[shutdown] Signal {signum} received, stopping server...", flush=True
         )  # xray: ignore[PY-004]

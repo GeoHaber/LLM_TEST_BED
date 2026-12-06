@@ -113,6 +113,7 @@ _skill_sessions_lock = threading.Lock()
 
 
 def _is_allowed_file(name: str) -> bool:
+    """True when *name* has an extension the Skill Lab accepts."""
     _, ext = os.path.splitext(name)
     return ext.lower() in ALLOWED_EXTENSIONS
 
@@ -207,6 +208,7 @@ def create_skill_session(skill_files: dict, file_list: list) -> dict:
 
 
 def get_skill_session(session_id: str) -> Optional[dict]:
+    """The session with this id (marked as just used), or None."""
     with _skill_sessions_lock:
         session = _skill_sessions.get(session_id)
         if session is not None:
@@ -584,6 +586,7 @@ class SkillOptimizer:
         """
 
         def emit(event: dict):
+            """Pass an event to the caller's callback, if there is one."""
             if callback:
                 callback(event)
 
