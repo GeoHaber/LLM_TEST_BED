@@ -9,7 +9,7 @@
 > **Run the same prompt through multiple local LLMs simultaneously — speed, quality, and RAM, ranked side-by-side.**
 
 Zen LLM Compare is a self-hosted, zero-cloud benchmarking tool for local GGUF language models.  
-Send any prompt to 1–8 models at once, score every response with a configurable **LLM judge**, and get a ranked results table with per-model metrics in seconds.
+Send any prompt to 1–6 models at once, score every response with a configurable **LLM judge**, and get a ranked results table with per-model metrics in seconds.
 
 ## Three Projects Architecture
 
@@ -39,7 +39,7 @@ zen_core_libs (pip install -e)
 
 ## ✨ Features
 
-- **Side-by-side inference** — up to 8 local GGUF models run in parallel threads
+- **Side-by-side inference** — up to 6 local GGUF models run in parallel threads
 - **LLM-as-judge scoring** — a separate local model grades every response on accuracy, reasoning, instruction-following, and safety (0–10)
 - **Auto-judge selection** — automatically picks the best available local model as judge
 - **5 judge templates** — Medical/Clinical · General Assistant · Code Quality · Reasoning/Math · Multilingual
@@ -228,7 +228,7 @@ All templates output a unified JSON schema: `overall · accuracy · reasoning ·
 | `_patch_catalog.py` | Utility: update MODEL_CATALOG in HTML |
 | `requirements.txt` | Python dependencies |
 | `Run_me.bat` | One-click Windows launcher |
-| `HOW_TO_USE.md` | Full user guide (also used as Zena's system prompt) |
+| `HOW_TO_USE.md` | Full user guide |
 | `LLM_COMPARE_2026.md` | Landscape analysis / competitive research |
 | `Enhance_plan.md` | Enhancement roadmap with cost/benefit analysis |
 | `Rebuild_Prompt.md` | Step-by-step rebuild prompt for LLMs |

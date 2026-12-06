@@ -12,7 +12,7 @@ Key properties:
 - **Zero cloud dependency.** All inference runs locally via `llama-cpp-python`.
 - **Single HTML file UI.** `model_comparator.html` — no build step, no framework.
 - **Python backend.** `comparator_backend.py` (stdlib + `llama_cpp`) on port **8123**.
-- **Supports 1–8 models per run** in parallel threads.
+- **Supports 1–6 models per run** in parallel threads.
 - **Judge model is also a local GGUF** — you choose which model grades the others.
 
 ---
@@ -41,7 +41,8 @@ comparator_backend.py  :8123
    (or `python comparator_backend.py` in a terminal)
 
 2. **Open the UI:** the bat file opens `model_comparator.html` automatically,  
-   or open it manually in any modern browser.
+   or browse to http://127.0.0.1:8123/ (opening the file directly does not work:
+   the backend refuses file:// pages, whose origin is shared with sandboxed iframes).
 
 3. **First run:** The app scans `C:\AI\Models` (and sub-directories) on load.  
    Each found `.gguf` file becomes a selectable chip.
@@ -65,7 +66,7 @@ Model scanning is automatic on page load and after each download completes.
 
 ## Running a Comparison
 
-1. **Tick 1–8 model checkboxes** in the Models panel (left side).
+1. **Tick 1–6 model checkboxes** in the Models panel (left side).
 2. **Type or paste a prompt** in the Prompt box.
 3. **Choose a Judge template** from the dropdown (see Judge Templates below).
 4. **Choose the Judge model** — a separate GGUF that will score all responses.
@@ -192,7 +193,7 @@ Zena is the built-in AI assistant (this app itself).
 4. Zena answers using the selected model through `/__chat`.
 
 **Session history**: last 8 conversation turns are sent for context.  
-**System prompt**: the full content of this HOW_TO_USE document, so Zena always knows the app.
+**System prompt**: a built-in description of the app (`_CHAT_SYSTEM` in `app.js`).
 
 ---
 

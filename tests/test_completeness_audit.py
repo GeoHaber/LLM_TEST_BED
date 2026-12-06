@@ -599,14 +599,14 @@ class TestRateLimitingHTTP:
         _start_test_server()
 
     def test_rate_limit_source_enforced_on_comparison(self):
-        src = inspect.getsource(cb.ComparatorHandler.do_POST)
+        src = inspect.getsource(cb.ComparatorHandler._route_post)
         assert "_rate_limiter" in src
         assert "429" in src or "Too many" in src
 
     def test_rate_limit_applies_to_chat(self):
-        src = inspect.getsource(cb.ComparatorHandler.do_POST)
+        src = inspect.getsource(cb.ComparatorHandler._route_post)
         assert "/__chat" in src
 
     def test_rate_limit_applies_to_stream(self):
-        src = inspect.getsource(cb.ComparatorHandler.do_POST)
+        src = inspect.getsource(cb.ComparatorHandler._route_post)
         assert "/__comparison/stream" in src

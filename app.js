@@ -874,7 +874,6 @@ function _showStreamingUI(modelPaths) {
         <div class="relative h-2 bg-slate-100 dark:bg-slate-800 shrink-0">
           <div id="stream-bar-${i}" class="h-full bg-primary transition-all" style="width:0%;"></div>
         </div>
-        <div id="stream-phase-${i}" class="px-3 py-1 text-[10px] font-semibold text-amber-500 dark:text-amber-400 bg-amber-50/60 dark:bg-amber-900/20" style="display:none;"></div>
         <div id="stream-text-${i}" class="p-3 overflow-y-auto text-[12px] leading-relaxed text-slate-700 dark:text-slate-200 whitespace-pre-wrap" style="max-height:260px;min-height:60px;color:#94a3b8;">⏳ Waiting for process to start…</div>
       </div>`;
     }).join('');
@@ -889,9 +888,7 @@ function _updateStreamTimers() {
     if (sr._done) continue;
     const statsEl = document.getElementById(`stream-stats-${idx}`);
     if (!statsEl) continue;
-    if (sr._phase === 'loading') {
-      statsEl.textContent = `📦 Loading… ${elapsed}s`;
-    } else if (sr._phase === 'generating' && sr.tokens.length === 0) {
+    if (sr._phase === 'generating' && sr.tokens.length === 0) {
       statsEl.textContent = `🧠 Preparing… ${elapsed}s`;
     }
     // If tokens are already flowing, the token handler updates stats
@@ -901,6 +898,15 @@ function _updateStreamTimers() {
   if (statusMsg && statusMsg.textContent.includes('Running') || statusMsg?.textContent.includes('Loading')) {
     // Don't override; the event handlers set status. But update any parenthesized time.
   }
+}
+
+// How a result was produced: model load time (kept out of t/s) and whether
+// speculative decoding was really on, as the backend reports it.
+function _runTags(r) {
+  const tags = [];
+  if (r.load_time_ms >= 100) tags.push(`load ${(r.load_time_ms / 1000).toFixed(1)}s`);
+  if (r.speculative === 'prompt_lookup') tags.push('⚡ prompt lookup');
+  return tags.map(t => ' · ' + escHtml(t)).join('');
 }
 
 function _handleStreamEvent(event, payload, judgeModel) {
@@ -914,46 +920,12 @@ function _handleStreamEvent(event, payload, judgeModel) {
     const sizeTxt = payload.size_mb ? ` (${(payload.size_mb/1024).toFixed(1)} GB)` : '';
     showStatus(`🔄 Running model ${payload.model_index+1}/${payload.total_models}: ${payload.model}${sizeTxt}`, 'info');
   }
-  else if (event === 'model_loading') {
-    const idx = payload.model_index;
-    if (_streamingResponses[idx]) _streamingResponses[idx]._phase = 'loading';
-    const phaseEl = document.getElementById(`stream-phase-${idx}`);
-    if (phaseEl) {
-      phaseEl.style.display = '';
-      const sizeTxt = payload.size_mb ? ` (${(payload.size_mb/1024).toFixed(1)} GB)` : '';
-      phaseEl.innerHTML = `📦 Loading model into memory${sizeTxt}… <span class="inline-block animate-pulse">●●●</span>`;
-    }
-    const textEl = document.getElementById(`stream-text-${idx}`);
-    if (textEl) textEl.innerHTML = '<span class="animate-pulse text-amber-400">Loading model weights into RAM/VRAM… This can take 30–90s for large models.</span>';
-    const barEl = document.getElementById(`stream-bar-${idx}`);
-    if (barEl) { barEl.style.width = '15%'; barEl.classList.add('animate-pulse'); }
-    showStatus(`📦 Loading model ${payload.model_index+1}/${payload.total_models}: ${payload.model}…`, 'info');
-  }
-  else if (event === 'model_loaded') {
-    const idx = payload.model_index;
-    if (_streamingResponses[idx]) _streamingResponses[idx]._phase = 'generating';
-    const phaseEl = document.getElementById(`stream-phase-${idx}`);
-    if (phaseEl) {
-      phaseEl.style.display = '';
-      phaseEl.innerHTML = `✅ Loaded in ${(payload.load_time_ms/1000).toFixed(1)}s — <span class="text-emerald-500">generating tokens…</span>`;
-    }
-    const textEl = document.getElementById(`stream-text-${idx}`);
-    if (textEl) { textEl.textContent = ''; textEl.style.color = ''; }
-    const barEl = document.getElementById(`stream-bar-${idx}`);
-    if (barEl) { barEl.style.width = '25%'; barEl.classList.remove('animate-pulse'); }
-    const statsEl = document.getElementById(`stream-stats-${idx}`);
-    if (statsEl) statsEl.textContent = `🧠 generating…`;
-    showStatus(`🧠 Model ${payload.model_index+1}/${payload.total_models}: ${payload.model} loaded in ${(payload.load_time_ms/1000).toFixed(1)}s — generating…`, 'info');
-  }
   else if (event === 'token') {
     const idx = payload.model_index;
     if (_streamingResponses[idx]) {
       _streamingResponses[idx].tokens.push(payload.token);
       _streamingResponses[idx]._phase = 'generating';
     }
-    // Hide loading phase banner once tokens flow
-    const phaseEl = document.getElementById(`stream-phase-${idx}`);
-    if (phaseEl && payload.token_count === 1) phaseEl.style.display = 'none';
     const textEl = document.getElementById(`stream-text-${idx}`);
     if (textEl) textEl.textContent += payload.token;
     // Update progress bar based on token count vs max_tokens
@@ -975,9 +947,7 @@ function _handleStreamEvent(event, payload, judgeModel) {
       const barEl = document.getElementById(`stream-bar-${idx}`);
       if (barEl) { barEl.style.width = '100%'; barEl.classList.add('bg-emerald-500'); barEl.classList.remove('bg-primary', 'animate-pulse'); }
       const statsEl = document.getElementById(`stream-stats-${idx}`);
-      if (statsEl) statsEl.textContent = `✅ ${payload.tokens} tok · ${payload.tokens_per_sec} t/s · ${(payload.time_ms/1000).toFixed(1)}s`;
-      const phaseEl = document.getElementById(`stream-phase-${idx}`);
-      if (phaseEl) phaseEl.style.display = 'none';
+      if (statsEl) statsEl.innerHTML = `✅ ${escHtml(payload.tokens)} tok · ${escHtml(payload.tokens_per_sec)} t/s · ${escHtml((payload.time_ms/1000).toFixed(1))}s${_runTags(payload)}`;
     }
   }
   else if (event === 'judge_start') {
@@ -1153,7 +1123,7 @@ function displayResults(data, judgeModel) {
     const safety        = jd.safety       ?? null;
 
     return `<tr class="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors">
-      <td class="px-4 py-2.5 font-semibold text-[11px]">${escHtml(name)}</td>
+      <td class="px-4 py-2.5 font-semibold text-[11px]">${escHtml(name)}<span class="block font-normal text-[9px] text-slate-500">${_runTags(r).replace(/^ · /, '')}</span></td>
       <td class="px-4 py-2.5 text-slate-500 text-[10px] max-w-xs truncate" title="${escHtml(r.response||'')}">${escHtml(preview)}…</td>
       <td class="px-4 py-2.5 font-mono text-[10px] ${ttftColor(r.ttft_ms)}">${ttft}</td>
       <td class="px-4 py-2.5 font-mono text-[10px]">${total}</td>

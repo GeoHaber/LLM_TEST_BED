@@ -20,6 +20,7 @@ import gc
 import importlib
 import ipaddress
 import json
+import math
 import os
 import re
 import sqlite3
@@ -1171,7 +1172,27 @@ _DEFAULT_JUDGE_PROMPT = (
 
 
 class _BadRequest(ValueError):
-    """A comparison request the server refuses (answered with 400)."""
+    """A request the server refuses (answered with 400)."""
+
+
+def _req_num(key: str, raw: Any, kind: type = int, minimum: float | None = None) -> Any:
+    """Request field *key* as a finite number; anything else is a 400 naming the field.
+
+    true/false, 3.9 for an integer, NaN and infinity are refused, not coerced.
+    """
+    bad = _BadRequest(f"{key} must be a number, got {raw!r}")
+    if isinstance(raw, bool):
+        raise bad
+    try:
+        value = kind(raw)
+        exact = kind is not int or float(raw) == value  # "7" and 7.0 are fine, 3.9 is not
+    except (TypeError, ValueError, OverflowError):
+        raise bad from None
+    if not exact or not math.isfinite(value):
+        raise bad
+    if minimum is not None and value < minimum:
+        raise _BadRequest(f"{key} must be at least {minimum}, got {raw!r}")
+    return value
 
 
 def _compare_request(data: dict, model_dirs: list[str]) -> tuple[str, str, list[str], dict]:
@@ -1430,6 +1451,19 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             pass
 
     def do_GET(self) -> None:
+        self._refusing_bad_requests(self._route_get)
+
+    def do_POST(self) -> None:
+        self._refusing_bad_requests(self._route_post)
+
+    def _refusing_bad_requests(self, route) -> None:
+        """Run a route; a _BadRequest it raises becomes a 400 that names the problem."""
+        try:
+            route()
+        except _BadRequest as e:
+            self._send_json(400, {"error": str(e)})
+
+    def _route_get(self) -> None:
         if self.path == "/__system-info":
             self._handle_system_info()
         elif self.path == "/__health":
@@ -1545,7 +1579,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
     def _client_ip(self) -> str:
         return self.client_address[0] if self.client_address else "unknown"
 
-    def do_POST(self) -> None:
+    def _route_post(self) -> None:
         try:
             content_length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_length).decode("utf-8")
@@ -1629,8 +1663,8 @@ class ComparatorHandler(BaseHTTPRequestHandler):
     def _handle_results_get(self) -> None:
         """GET /__results?limit=50&offset=0"""
         qs = parse_qs(urlparse(self.path).query)
-        limit = min(int(qs.get("limit", ["50"])[0]), 500)  # xray: ignore[QUAL-003]
-        offset = int(qs.get("offset", ["0"])[0])  # xray: ignore[QUAL-003]
+        limit = min(_req_num("limit", qs.get("limit", ["50"])[0], minimum=0), 500)
+        offset = _req_num("offset", qs.get("offset", ["0"])[0], minimum=0)
         self._send_json(200, db_get_results(limit, offset))
 
     def _handle_results_save(self, data: dict) -> None:
@@ -2014,8 +2048,8 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             return
         system = data.get("system", "You are a helpful assistant.")
         messages = data.get("messages", [])
-        max_tokens = min(int(data.get("max_tokens", 512)), 2048)
-        temperature = float(data.get("temperature", 0.4))
+        max_tokens = min(_req_num("max_tokens", data.get("max_tokens", 512)), 2048)
+        temperature = _req_num("temperature", data.get("temperature", 0.4), float)
         try:
             # Use zen_core_libs InProcessAdapter (single source of truth)
             global _zen_adapter  # xray: ignore[PY-006]
@@ -2090,7 +2124,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         version = qs.get("version", [None])[0]
         alias = qs.get("alias", [None])[0]
         if name and (version or alias):
-            p = zen_eval.load_prompt(name, version=int(version) if version else None, alias=alias)
+            p = zen_eval.load_prompt(
+                name, version=_req_num("version", version) if version else None, alias=alias
+            )
             if p:
                 from dataclasses import asdict
 
@@ -2111,8 +2147,8 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             name=name,
             template=template,
             system_prompt=data.get("system_prompt", ""),
-            temperature=float(data.get("temperature", 0.7)),
-            max_tokens=int(data.get("max_tokens", 512)),
+            temperature=_req_num("temperature", data.get("temperature", 0.7), float),
+            max_tokens=_req_num("max_tokens", data.get("max_tokens", 512)),
             commit_msg=data.get("commit_msg", ""),
         )
         from dataclasses import asdict
@@ -2134,7 +2170,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             if version is None:
                 self._send_json(400, {"error": "version required"})
                 return
-            ok = zen_eval.set_alias(name, alias, int(version))
+            ok = zen_eval.set_alias(name, alias, _req_num("version", version))
             self._send_json(200 if ok else 404, {"ok": ok})
 
     def _handle_feedback_get(self) -> None:
@@ -2149,7 +2185,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._send_json(200, zen_eval.get_alignment_stats(judge))
         else:
             judge = qs.get("judge", [None])[0]
-            limit = int(qs.get("limit", [50])[0])  # xray: ignore[QUAL-003]
+            limit = _req_num("limit", qs.get("limit", ["50"])[0], minimum=0)
             self._send_json(200, zen_eval.get_feedback_history(judge, limit))
 
     def _handle_feedback_post(self, data: dict) -> None:
@@ -2162,8 +2198,12 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             judge_name=data["judge_name"],
             prompt=data["prompt"],
             response=data["response"],
-            auto_score=float(data["auto_score"]),
-            human_score=float(data["human_score"]) if data.get("human_score") is not None else None,
+            auto_score=_req_num("auto_score", data["auto_score"], float),
+            human_score=(
+                _req_num("human_score", data["human_score"], float)
+                if data.get("human_score") is not None
+                else None
+            ),
             feedback=data.get("feedback", ""),
         )
         self._send_json(201, {"id": fid})
@@ -2175,7 +2215,11 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         if fid is None or human_score is None:
             self._send_json(400, {"error": "id and human_score required"})
             return
-        ok = zen_eval.update_human_score(int(fid), float(human_score), data.get("feedback", ""))
+        ok = zen_eval.update_human_score(
+            _req_num("id", fid),
+            _req_num("human_score", human_score, float),
+            data.get("feedback", ""),
+        )
         self._send_json(200 if ok else 404, {"ok": ok})
 
     def _handle_judge_conversation(self, data: dict) -> None:
@@ -2485,9 +2529,10 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         model_path = data.get("model_path", "")
         gemini_api_key = data.get("gemini_api_key", "")
         max_rounds = min(
-            max(1, int(data.get("max_rounds", 10))), skill_optimizer.MAX_OPTIMIZATION_ROUNDS
+            max(1, _req_num("max_rounds", data.get("max_rounds", 10))),
+            skill_optimizer.MAX_OPTIMIZATION_ROUNDS,
         )
-        patience = max(0, int(data.get("patience", 0)))
+        patience = max(0, _req_num("patience", data.get("patience", 0)))
 
         if model_path and not _is_safe_model_path(model_path, self.model_dirs):
             self._send_json(400, {"error": "Invalid model path"})
@@ -2692,14 +2737,11 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     def _cors_headers(self) -> None:
         origin = self.headers.get("Origin", "")
-        # Allow localhost origins (any port), file:// (null), and empty (same-origin)
-        if origin in ("", "null") or re.match(
-            r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", origin
-        ):
-            allowed = origin if origin and origin != "null" else "http://127.0.0.1:8123"
-            self.send_header("Access-Control-Allow-Origin", allowed)
-            self.send_header("Vary", "Origin")
-        # External origins: omit ACAO header → browser blocks the request
+        # Only localhost pages (any port) may call cross-origin. Same-origin needs
+        # no header. "null" is refused: it is file:// but also any sandboxed iframe.
+        if re.match(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 

@@ -207,12 +207,14 @@ class TestCORSSecurity:
         assert status == 204
         assert "Access-Control-Allow-Methods" in headers
 
-    def test_file_origin_allowed(self):
-        """file:// origin (opening HTML directly) should be allowed."""
-        status, headers, body = _get(
-            "/__health", headers={"Origin": "null"}
-        )  # file:// sends "null" as origin
-        assert status == 200, "file:// origin (null) should not be blocked"
+    def test_null_origin_is_not_granted(self):
+        """Origin "null" is file:// AND every sandboxed iframe on any website.
+
+        Granting it would let any web page drive this local API (install,
+        download, delete). The UI is served at http://127.0.0.1:8123/.
+        """
+        status, headers, body = _get("/__health", headers={"Origin": "null"})
+        assert "Access-Control-Allow-Origin" not in headers
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

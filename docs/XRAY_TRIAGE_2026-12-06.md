@@ -63,7 +63,7 @@ The verdicts below are **real**, **FP** (false positive, recorded for the X_Ray_
 | TEST-005 `time.sleep` in tests | 15 | Mostly real-weak: the server-start fixtures sleep instead of polling `/__health`. **Open:** one shared `wait_for_health()` fixture. |
 | SEAM-003 `urlopen` in tests | 31 | Intended: integration tests that hit the in-process server on 127.0.0.1. |
 | SEC-005 `urlopen(f"…")` in tests | 5 | FP: the URL is `http://127.0.0.1:{port}`, built from a test constant. |
-| TEST-001 `assert True` | 3 | **Real, fixed.**<br>• The duplicate question-count "note" test is deleted.<br>• The README/model-dir test now asserts that every folder the README names is one the backend scans.<br>• The CORS doc test now asserts that HOW_TO_USE does not say "CORS is open". It was red: the doc was wrong, and is fixed in both copies (`HOW_TO_USE.md` and `docs/HOW_TO_USE.md` are identical duplicates, which is open). |
+| TEST-001 `assert True` | 3 | **Real, fixed.**<br>• The duplicate question-count "note" test is deleted.<br>• The README/model-dir test now asserts that every folder the README names is one the backend scans.<br>• The CORS doc test now asserts that HOW_TO_USE does not say "CORS is open". It was red: the doc was wrong, and is fixed in both copies (`HOW_TO_USE.md` and `docs/HOW_TO_USE.md` were identical duplicates; fixed in round 5). |
 | DESTRUCT-003/007 `rmtree` in tests | 8 | Intended: test temp dirs. |
 | PY-008 `open()` without encoding | 6 | **Real, fixed.** `encoding="utf-8"` added at all 6 sites. `benchmark_14_models.py:330` also lost a PY-008 ignore that `ruff format` had moved. |
 | PY-010 `sys.exit` in `test_llm_integration.py:394` | 1 | Real-minor, open. |
@@ -74,9 +74,9 @@ The verdicts below are **real**, **FP** (false positive, recorded for the X_Ray_
 
 ## Found by hand (not by X-Ray)
 
-- **`requirements.txt` vs `pyproject.toml`:** `llama-cpp-python>=0.3.20` vs `==0.3.16`. A second dependency list drifting from the first. **Open.**
+- **`requirements.txt` vs `pyproject.toml`:** `llama-cpp-python>=0.3.20` vs `==0.3.16`. A second dependency list drifting from the first. **Fixed (round 5):** requirements.txt mirrors pyproject (`llama-cpp-python>=0.3.16`, since the app's Install button installs the newest build). `gguf` and `tiktoken` were dropped because nothing imports them. Gemini deps are a `gemini` extra. `tests/test_dependency_lists.py` keeps the two lists equal.
 - **`.venv`:** has an editable `zen-core-libs 0.5.0` installed from an old path (`Documents\GitHub\GeorgeHaber\zen_core_libs`). `PYTHONPATH=../zen_core_libs` hides it.
-- **`_cors_headers`:** answers `Origin: null` (file://) with `Access-Control-Allow-Origin: http://127.0.0.1:8123`, which a browser rejects. Its comment says file:// is allowed. **Open:** either allow `null` or fix the comment.
+- **`_cors_headers`:** answers `Origin: null` (file://) with `Access-Control-Allow-Origin: http://127.0.0.1:8123`, which a browser rejects. Its comment says file:// is allowed. **Fixed (round 5) by refusing it:** `null` is also the origin of every sandboxed iframe on any website, so granting it would let any web page drive this API. The launcher opens the served URL, and HOW_TO_USE says to use it. The old test only checked for a 200.
 - **zen_core_libs `gguf_utils.extract_gguf_metadata`:** reads `general.file_type` (a uint32) as UTF-8 bytes. Reported to the zen_core_libs session.
 - **Speculative decoding never ran:** the backend built `llama_cpp.LlamaDraftModel(model_path=...)`, an abstract class, so it always threw and fell back. It was also never reached: no handler passed the UI's `draft_model` through, so the "Draft model" dropdown did nothing. And llama-cpp-python cannot load a separate draft GGUF at all; its only speculative decoder is prompt lookup. **Fixed (round 4):** the dropdown now offers "Prompt-lookup speculative decoding", which goes through the request to `LlamaPromptLookupDecoding`. Each result reports `speculative` from what was actually loaded. Pinned by three tests in `tests/test_compare_pipeline.py`. The critic ran it on real llama-cpp-python 0.3.34 and found it still crashed past n_batch tokens: the logits buffer is sized from the `logits_all` argument. It now passes `logits_all=True`, which costs n_ctx × vocab × 4 bytes (about 4 GB at ctx 4096 with a 256k vocabulary). The tooltip says so, and also says it fails on hybrid/recurrent models (e.g. Qwen3.5); a failed speculative run says so in its result. Checked end to end through `_infer_one` on gemma-4-E2B with a 450-token prompt. The speedup is not measured (the runs were sequential on a busy machine). Still open: the UI does not display `speculative`. pyright on `comparator_backend.py`: 3 errors → 0.
 - **`ruff format`:** moves a trailing `# xray: ignore[...]` off a wrapped call onto its closing line, which silently drops the suppression. Recorded for the X_Ray_v4 session.
@@ -90,3 +90,18 @@ The critic found four more problems, all fixed with red tests first:
 - A new event loop for every Gemini call would break the async client after the first call. The optimizer now keeps one loop.
 - A malformed number (`n_ctx: "abc"`) dropped the connection. It is now a 400.
 - The timeout path and the order of stream events had no tests. Both are now pinned.
+
+## Round 5
+
+- The UI shows how each result was produced: load time, and "⚡ prompt lookup" when speculative decoding was really on. The `model_loading`/`model_loaded` stream handlers were never sent by any backend version, and are removed.
+- Eight docs existed twice (root and `docs/`; the copies were made 2026-11-13 by a commit titled "aa"). The `docs/` copies are deleted; each was identical to, or an older subset of, the root one. A test forbids it recurring.
+- The docs said 1–8 models per run, but the UI caps it at 6. They also said Zena's persona is HOW_TO_USE, but it is `_CHAT_SYSTEM` in app.js. Both fixed and pinned by tests.
+- A malformed number dropped the connection on nine more fields (results, chat, prompts, feedback, feedback/human, Skill Lab start). They now answer 400 and name the field, through one `_req_num` and one dispatcher catch.
+- **The suite wrote the app's own database.** `zen_eval` stores in the tracked `zeneval.db` (and the backend in `zen_results.db`), with nothing redirecting them under test. Found when a new bad-input case that the old code accepted inserted a prompt. `conftest.py` now points both at a temp folder before the backend import. `test_the_suite_never_writes_the_apps_own_stores` fails without that, and the polluted `zeneval.db` was restored from git.
+- The critic's follow-ups:
+  - two `int(version)` sites in the prompt routes;
+  - NaN, infinity, `true` and 3.9 are no longer coerced into numbers;
+  - `limit=-1` (SQLite reads it as "no limit") is refused;
+  - the live stats line escapes its numbers;
+  - the never-shown loading banner is removed.
+- Suite: 1016 passed, exit 0.
