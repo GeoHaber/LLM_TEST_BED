@@ -56,3 +56,7 @@ zen_results.db
 benchmark_results.json
 .gguf_meta_cache.json
 .llama_cpu_fingerprint.json
+
+# Editor/tool backups and transpiler output (removed 2026-12-06; history keeps them)
+*.bak
+rust_output/

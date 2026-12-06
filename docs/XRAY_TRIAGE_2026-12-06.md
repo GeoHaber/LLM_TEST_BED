@@ -127,3 +127,7 @@ All 31 XRAY-DOC-MISSING findings are fixed, each written by hand from the code (
 - **SEC: cross-site POSTs.** The backend parsed every POST body as JSON whatever its content type, so any web page could send a text/plain "simple" POST (no CORS preflight) and start installs, downloads or deletes. POSTs must now be `application/json` (415 otherwise), which forces the preflight that `_cors_headers` refuses. All 22 POSTs in the UI already send JSON. Tests: `tests/test_install_and_csrf.py`.
 - Suite: 1036 passed, exit 0. pyright 0.
 - Known, not fixed: `test_llm_integration` sets `ComparatorHandler.model_dirs` for the rest of the run, and `test_zombie_and_process_audit` asserts that an unused port (18131) is free, which cannot fail.
+
+## Round 8
+
+The operator decided to delete them: the ten tracked `.bak` copies and `rust_output/` (542 tracked files, 45 MB, including Cargo `target/` build output) are removed. Nothing referred to either. Both are in `.gitignore`, and git history keeps them.
