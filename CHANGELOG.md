@@ -6,6 +6,18 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- Eval Studio: prompt aliases are listed (`GET /__prompts/aliases`); feedback rows carry `calibrated_score` from the judge's measured bias (`None` until a human has rated that judge); each judged conversation is saved under a new id, so judging never overwrites a saved one, and loads back by id (`GET /__judge/conversation/<id>`)
+- Skill Lab download zip includes `training/dpo.jsonl` and `training/sft.jsonl` when the run collected training data
+- `tests/test_eval_studio_wiring.py` — runs the page's Eval Studio functions in node against the live backend
+
+### Fixed
+- Eval Studio panels were empty or reported failure: the page read response shapes the backend never sent (`data.prompts`, `data.versions`, `data.ok`, `data.stats`, `data.result`) and sent `judge` where the backend reads `judges`
+- `POST /__judge/conversation` and `/__judge/toolcall` always failed: the `Grade` enum is not JSON. Results now send the grade as text
+- Saving a conversation twice doubled its turns
+- A human score of 0 was dropped as "no score"
+- Skill Lab SFT examples from a rejected round named the old skill as their instruction; the instruction is now the skill that produced the output
+- Judge correlation was reported as 0.0 when it is undefined (fewer than 3 rated rows, or no variance); it is now `None` and the page shows `---`
+
 - `_build_messages()` helper — automatic system-role folding for Gemma, Olmo, and CodeLlama models that reject the `system` chat role
 - Auto-judge selection — `populateJudgeOptions()` auto-selects the best local model as judge; manual choice is remembered
 - `test_zombie_and_process_audit.py` — 21 tests for daemon threads, port binding, connection error handling, model browser cleanup, loading spinners

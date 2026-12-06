@@ -165,6 +165,8 @@ def save_conversation(ctx: ConversationContext) -> str:
                 "INSERT OR REPLACE INTO conversations (id, model_name, metadata) VALUES (?, ?, ?)",
                 (ctx.conversation_id, ctx.model_name, json.dumps(ctx.metadata)),
             )
+            # saving again replaces the turns; appending would double them on load
+            conn.execute("DELETE FROM conversation_turns WHERE conv_id = ?", (ctx.conversation_id,))
             for t in ctx.turns:
                 conn.execute(
                     "INSERT INTO conversation_turns (conv_id, turn_num, role, content, metadata) "
@@ -292,7 +294,7 @@ def get_alignment_stats(judge_name: str) -> dict:
             "alignment_rate": 0.0,
             "avg_bias": 0.0,
             "calibration_offset": 0.0,
-            "correlation": 0.0,
+            "correlation": None,
         }
 
     pairs = [(r["auto_score"], r["human_score"]) for r in rows]
@@ -303,8 +305,8 @@ def get_alignment_stats(judge_name: str) -> dict:
     aligned = sum(1 for d in diffs if abs(d) <= 1.0)
     alignment_rate = aligned / n
 
-    # Pearson correlation
-    correlation = 0.0
+    # Pearson correlation; None when undefined (under 3 points, or no variance)
+    correlation = None
     if n >= 3:
         mean_a = sum(a for a, _ in pairs) / n
         mean_h = sum(h for _, h in pairs) / n
@@ -312,7 +314,7 @@ def get_alignment_stats(judge_name: str) -> dict:
         std_a = (sum((a - mean_a) ** 2 for a, _ in pairs) / n) ** 0.5
         std_h = (sum((h - mean_h) ** 2 for _, h in pairs) / n) ** 0.5
         if std_a > 0 and std_h > 0:
-            correlation = cov / (std_a * std_h)
+            correlation = round(cov / (std_a * std_h), 3)
 
     return {
         "judge_name": judge_name,
@@ -321,11 +323,13 @@ def get_alignment_stats(judge_name: str) -> dict:
         "alignment_rate": round(alignment_rate, 3),
         "avg_bias": round(avg_bias, 3),
         "calibration_offset": round(-avg_bias, 3),
-        "correlation": round(correlation, 3),
+        "correlation": correlation,
     }
 
 
-def calibrate_score(judge_name: str, raw_score: float, scale: float = 10.0) -> float:
+def calibrate_score(
+    judge_name: str, raw_score: float, scale: float = 10.0, stats: dict | None = None
+) -> float:
     """Apply learned calibration offset from human feedback.
 
     Adjusts the raw judge score using the average bias between
@@ -335,11 +339,12 @@ def calibrate_score(judge_name: str, raw_score: float, scale: float = 10.0) -> f
         judge_name: The judge template name (e.g. "medical", "coding")
         raw_score: The raw auto-generated score (0 to scale)
         scale: Score scale (default 10.0)
+        stats: get_alignment_stats(judge_name), when the caller already has it
 
     Returns:
         Calibrated score, clamped to [0, scale]
     """
-    stats = get_alignment_stats(judge_name)
+    stats = stats or get_alignment_stats(judge_name)
     offset = stats["calibration_offset"]
     calibrated = raw_score + offset
     return round(max(0.0, min(calibrated, scale)), 2)

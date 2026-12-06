@@ -770,7 +770,7 @@ class SkillOptimizer:
                 if all_passed and trace.get("output", "").strip():
                     sft_examples.append(
                         {
-                            "instruction": new_content if kept else current_content,
+                            "instruction": new_content,  # the skill that produced this output
                             "input": trace.get("input", ""),
                             "output": trace["output"],
                         }

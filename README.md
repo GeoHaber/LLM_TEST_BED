@@ -50,6 +50,8 @@ zen_core_libs (pip install -e)
 - **ModelScope discovery** — alternative model source alongside HuggingFace
 - **Random mode** — randomised model + prompt + judge for unattended regression runs
 - **Zena AI assistant** — built-in chat powered by any of your local models
+- **Eval Studio** — versioned prompts with aliases (`prod` → v2), judge alignment against your own human scores (rows you have not rated yet show a calibrated score next to the auto score, with how many rated samples the calibration rests on; correlation shows `---` until it is defined), and multi-turn conversation judges (each Judge saves the conversation under a new id, which loads it back)
+- **Skill Lab** — improves an agent skill file in a score-and-mutate loop; the download zip holds the improved skill, `CHANGELOG.json`, and the run's training data when it collected any: `training/dpo.jsonl` (pairs of skill versions: `chosen`, `rejected`, score `margin`; no `prompt` field) and `training/sft.jsonl` (`instruction` = the skill that produced the output, `input`, `output`)
 - **No build step** — single HTML file + one Python file, pure stdlib backend
 - **Tuned for performance** — OS page cache (no mlock), half-core threading, optimised batch size
 - **Dark mode** · **RTL languages** (Hebrew, Arabic) · **CSV export**
@@ -117,7 +119,12 @@ comparator_backend.py  :8123
          ├── POST /__download-model    fetch GGUF from URL or repo path
          ├── GET  /__download-status   download progress
          ├── POST /__install-llama     pip install llama_cpp
-         └── GET  /__install-status    install progress
+         ├── GET  /__install-status    install progress
+         ├── GET  /__prompts[/aliases] prompt versions and their aliases
+         ├── GET  /__feedback[/stats]  judge feedback (+ calibrated score), alignment stats
+         ├── POST /__judge/conversation        multi-turn judges; save=true stores it
+         ├── GET  /__judge/conversation/<id>   a saved conversation
+         └── GET  /__skill-lab/download/<id>   improved skill + training data (zip)
 ```
 
 - **Frontend** — vanilla JS, Tailwind CSS (CDN), no framework, no build step
@@ -251,8 +258,8 @@ All templates output a unified JSON schema: `overall · accuracy · reasoning ·
 ## 🧪 Tests
 
 ```bash
-# Run all 406 Python tests (~30 seconds)
-pytest tests/ -v --tb=short
+# Run all 1,059 Python tests (~35 seconds). zen_core_libs is a sibling checkout, not installed:
+PYTHONPATH=../zen_core_libs .venv/Scripts/python.exe -m pytest tests -q
 
 # Individual suites
 pytest tests/test_bug_fixes.py -v                # 100 tests

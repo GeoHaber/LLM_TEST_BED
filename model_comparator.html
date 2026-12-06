@@ -766,6 +766,10 @@ body { font-family: 'Inter', sans-serif; }
   {"role":"assistant","content":"Your name is Alice."}
 ]'></textarea>
           <div class="flex items-center gap-2">
+            <input id="evalConvId" type="text" placeholder="Saved conversation id" class="eval-input text-[12px] flex-1" title="Each Judge saves the conversation under a new id, shown in the result. Load brings a saved one back."/>
+            <button onclick="_evalLoadConversation()" class="eval-btn eval-btn-secondary">Load</button>
+          </div>
+          <div class="flex items-center gap-2">
             <button onclick="_evalJudgeConversation()" class="eval-btn eval-btn-primary">Judge</button>
             <span id="evalConvResult" class="text-[12px] text-slate-400"></span>
           </div>
@@ -1263,17 +1267,17 @@ function switchTab(tabId) {
 async function _evalRefreshPrompts() {
   try {
     var res = await fetch(BACKEND + '/__prompts');
-    var data = await res.json();
+    var prompts = await res.json();
     var list = document.getElementById('evalPromptsList');
-    if (!data.prompts || data.prompts.length === 0) {
+    if (!Array.isArray(prompts) || prompts.length === 0) {
       list.innerHTML = '<p class="text-slate-500 text-center py-3">No prompts yet</p>';
       return;
     }
     var html = '';
-    data.prompts.forEach(function(p) {
+    prompts.forEach(function(p) {
       html += '<div class="flex items-center justify-between p-2 rounded bg-surface border border-slate-700">' +
         '<div><span class="font-semibold text-primary">' + escHtml(p.name) + '</span>' +
-        '<span class="text-slate-500 ml-2">' + (p.versions || p.latest_version || '?') + ' version(s)</span></div>' +
+        '<span class="text-slate-500 ml-2">' + escHtml(String(p.total_versions)) + ' version(s)</span></div>' +
         '<button onclick="_evalLoadPromptVersions(' + jsArg(p.name) + ')" class="text-[11px] text-primary hover:text-primary/80 font-bold">View</button>' +
       '</div>';
     });
@@ -1283,23 +1287,27 @@ async function _evalRefreshPrompts() {
 
 async function _evalLoadPromptVersions(name) {
   try {
-    var res = await fetch(BACKEND + '/__prompts?name=' + encodeURIComponent(name));
-    var data = await res.json();
+    var q = encodeURIComponent(name);
+    var both = await Promise.all([
+      fetch(BACKEND + '/__prompts?name=' + q).then(function(r) { return r.json(); }),
+      fetch(BACKEND + '/__prompts/aliases?name=' + q).then(function(r) { return r.json(); }),
+    ]);
+    var versions = both[0], aliases = both[1];
     var list = document.getElementById('evalPromptsList');
     var html = '<div class="flex items-center gap-2 mb-2"><button onclick="_evalRefreshPrompts()" class="text-[11px] text-slate-400 hover:text-primary">&larr; Back</button><span class="font-bold text-primary">' + escHtml(name) + '</span></div>';
-    if (data.versions) {
-      data.versions.forEach(function(v) {
+    if (Array.isArray(versions)) {
+      versions.forEach(function(v) {
         html += '<div class="p-2 rounded bg-surface border border-slate-700">' +
           '<div class="flex items-center justify-between">' +
-          '<span class="text-slate-300">v' + v.version + '</span>' +
+          '<span class="text-slate-300">v' + escHtml(String(v.version)) + '</span>' +
           '<span class="text-[10px] text-slate-500">' + escHtml(v.commit_msg || '') + '</span>' +
           '</div>' +
           '<div class="text-[11px] text-slate-400 font-mono mt-1 truncate">' + escHtml(v.template || '') + '</div>' +
         '</div>';
       });
     }
-    if (data.aliases) {
-      html += '<div class="mt-2 text-[11px] text-slate-500">Aliases: ' + data.aliases.map(function(a) { return '<span class="text-primary">' + escHtml(a.alias) + '</span> &rarr; v' + escHtml(String(a.version)); }).join(', ') + '</div>';
+    if (Array.isArray(aliases) && aliases.length) {
+      html += '<div class="mt-2 text-[11px] text-slate-500">Aliases: ' + aliases.map(function(a) { return '<span class="text-primary">' + escHtml(a.alias) + '</span> &rarr; v' + escHtml(String(a.version)); }).join(', ') + '</div>';
     }
     list.innerHTML = html;  // xray: ignore[JS-SEC-001] — text via escHtml; v.version is an int
   } catch (e) { toast('Error: ' + e.message, 'error'); }
@@ -1320,7 +1328,7 @@ async function _evalRegisterPrompt() {
       body: JSON.stringify(body)
     });
     var data = await res.json();
-    if (data.ok) { toast('Registered ' + name + ' v' + data.version, 'success'); _evalRefreshPrompts(); }
+    if (res.ok) { toast('Registered ' + name + ' v' + data.version, 'success'); _evalRefreshPrompts(); }
     else toast(data.error || 'Failed', 'error');
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
@@ -1345,36 +1353,44 @@ async function _evalSetAlias() {
 async function _evalRefreshFeedback() {
   var judge = document.getElementById('evalFeedbackJudge').value;
   try {
-    var res = await fetch(BACKEND + '/__feedback?judge_name=' + encodeURIComponent(judge));
-    var data = await res.json();
+    var q = encodeURIComponent(judge);
+    var both = await Promise.all([
+      fetch(BACKEND + '/__feedback/stats?judge=' + q).then(function(r) { return r.json(); }),
+      fetch(BACKEND + '/__feedback?judge=' + q).then(function(r) { return r.json(); }),
+    ]);
+    var s = both[0], history = both[1];
+    var n = s.total_feedback || 0;
+    function signed(x) { return n ? (x > 0 ? '+' : '') + Number(x).toFixed(2) : '---'; }
     var statsEl = document.getElementById('evalAlignmentStats');
-    if (data.stats) {
-      var s = data.stats;
-      statsEl.innerHTML = '<div class="grid grid-cols-4 gap-3 text-center">' +  <!-- xray: ignore[JS-SEC-001] -->
-        '<div><div class="text-[10px] text-slate-500 uppercase">Feedback</div><div class="text-lg font-bold text-primary">' + (s.total_feedback || 0) + '</div></div>' +
-        '<div><div class="text-[10px] text-slate-500 uppercase">Correlation</div><div class="text-lg font-bold ' + ((s.correlation||0) > 0.7 ? 'text-emerald-400' : 'text-amber-400') + '">' + (s.correlation != null ? s.correlation.toFixed(2) : '---') + '</div></div>' +
-        '<div><div class="text-[10px] text-slate-500 uppercase">Avg Bias</div><div class="text-lg font-bold text-slate-300">' + (s.avg_bias != null ? (s.avg_bias > 0 ? '+' : '') + s.avg_bias.toFixed(2) : '---') + '</div></div>' +
-        '<div><div class="text-[10px] text-slate-500 uppercase">Calibration</div><div class="text-lg font-bold text-slate-300">' + (s.calibration_offset != null ? (s.calibration_offset > 0 ? '+' : '') + s.calibration_offset.toFixed(2) : '---') + '</div></div>' +
-      '</div>';
-    }
+    statsEl.innerHTML = '<div class="grid grid-cols-4 gap-3 text-center">' +  // xray: ignore[JS-SEC-001] — numbers only, via Number()
+      '<div><div class="text-[10px] text-slate-500 uppercase">Human-rated</div><div class="text-lg font-bold text-primary">' + Number(n) + '</div></div>' +
+      '<div><div class="text-[10px] text-slate-500 uppercase">Correlation</div><div class="text-lg font-bold ' + ((s.correlation||0) > 0.7 ? 'text-emerald-400' : 'text-amber-400') + '">' + (s.correlation != null ? Number(s.correlation).toFixed(2) : '---') + '</div></div>' +
+      '<div><div class="text-[10px] text-slate-500 uppercase">Avg Bias</div><div class="text-lg font-bold text-slate-300">' + signed(s.avg_bias) + '</div></div>' +
+      '<div><div class="text-[10px] text-slate-500 uppercase">Calibration</div><div class="text-lg font-bold text-slate-300">' + signed(s.calibration_offset) + '</div></div>' +
+    '</div>';
     var listEl = document.getElementById('evalFeedbackList');
-    if (data.history && data.history.length > 0) {
-      listEl.innerHTML = data.history.slice(0, 20).map(function(f) {
-        return '<div class="flex items-center gap-2 p-1.5 rounded bg-surface border border-slate-700">' +
-          '<span class="text-slate-300 truncate flex-1">' + escHtml(f.prompt || '').slice(0, 40) + '</span>' +
-          '<span class="text-primary font-bold">' + f.auto_score + '</span>' +
-          '<span class="text-slate-500">&rarr;</span>' +
-          '<span class="' + (f.human_score != null ? 'text-emerald-400' : 'text-slate-600') + ' font-bold">' + (f.human_score != null ? f.human_score : '?') + '</span>' +
-        '</div>';
-      }).join('');
-    }
+    // cal. = auto + this judge's mean (human - auto) over its n rated rows; shown on unrated rows only,
+    // since on a rated row it mostly echoes that row's own human score
+    var calTip = escHtml('Auto score shifted by this judge\'s average gap to human scores, measured on ' + n + ' rated sample(s)');
+    listEl.innerHTML = (Array.isArray(history) ? history : []).slice(0, 20).map(function(f) {  // xray: ignore[JS-SEC-001] — text via escHtml
+      return '<div class="flex items-center gap-2 p-1.5 rounded bg-surface border border-slate-700">' +
+        '<span class="text-slate-300 truncate flex-1">' + escHtml((f.prompt || '').slice(0, 40)) + '</span>' +
+        '<span class="text-primary font-bold">' + escHtml(String(f.auto_score)) + '</span>' +
+        (f.calibrated_score != null && f.human_score == null
+          ? '<span class="text-slate-400" title="' + calTip + '">cal. ' + escHtml(String(f.calibrated_score)) + '</span>'
+          : '') +
+        '<span class="text-slate-500">&rarr;</span>' +
+        '<span class="' + (f.human_score != null ? 'text-emerald-400' : 'text-slate-600') + ' font-bold">' + (f.human_score != null ? escHtml(String(f.human_score)) : '?') + '</span>' +
+      '</div>';
+    }).join('');
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
 
 async function _evalRecordFeedback() {
   var judge = document.getElementById('evalFeedbackJudge').value;
   var auto_score = parseFloat(document.getElementById('evalAutoScore').value);
-  var human_score = parseFloat(document.getElementById('evalHumanScore').value) || undefined;
+  var human_score = parseFloat(document.getElementById('evalHumanScore').value);
+  if (isNaN(human_score)) human_score = undefined;  // a human score of 0 is still a score
   var prompt = document.getElementById('evalFeedbackPrompt').value.trim();
   var response = document.getElementById('evalFeedbackResponse').value.trim();
   if (!prompt || isNaN(auto_score)) { toast('Prompt and auto score required', 'warning'); return; }
@@ -1384,7 +1400,7 @@ async function _evalRecordFeedback() {
       body: JSON.stringify({ judge_name: judge, prompt: prompt, response: response, auto_score: auto_score, human_score: human_score, feedback: document.getElementById('evalFeedbackNote').value.trim() || undefined })
     });
     var data = await res.json();
-    if (data.ok) { toast('Feedback recorded', 'success'); _evalRefreshFeedback(); }
+    if (res.ok) { toast('Feedback recorded', 'success'); _evalRefreshFeedback(); }
     else toast(data.error || 'Failed', 'error');
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
@@ -1649,7 +1665,7 @@ var SL_CARDS = [
   { id: 'res-actions', step: 'results', w: 12, noHeader: true,
     bodyStyle: 'display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:10px 14px;',
     render: function() {
-      return '<button onclick="slDownload()" class="sl-btn sl-btn-primary"><span class="material-symbols-outlined" style="font-size:14px;">download</span>Download</button>' +
+      return '<button onclick="slDownload()" class="sl-btn sl-btn-primary" title="Improved skill, CHANGELOG.json, and the run\'s DPO/SFT training data (training/*.jsonl) when it collected any"><span class="material-symbols-outlined" style="font-size:14px;">download</span>Download</button>' +
         '<button onclick="slReset()" class="sl-btn sl-btn-ghost">New Skill</button>';
     }
   },
@@ -2165,23 +2181,39 @@ async function _evalJudgeConversation() {
   var turns;
   try { turns = JSON.parse(turnsStr); } catch(e) { toast('Invalid JSON format', 'error'); return; }
   try {
+    var judgeName = {frustration: 'UserFrustration', retention: 'KnowledgeRetention'}[judge];
+    // always a new record: judging never overwrites a saved conversation
+    var convId = 'eval-ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     var res = await fetch(BACKEND + '/__judge/conversation', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ judge: judge, conversation_id: 'eval-ui-' + Date.now(), model_name: 'eval-test', turns: turns })
+      body: JSON.stringify({ judges: [judgeName], conversation_id: convId, model_name: 'eval-test', turns: turns, save: true })
     });
     var data = await res.json();
     var resultEl = document.getElementById('evalConvResult');
     var detailEl = document.getElementById('evalConvDetail');
-    if (data.ok) {
-      var r = data.result;
-      var color = r.passed ? 'text-emerald-400' : 'text-red-400';
-      resultEl.innerHTML = '<span class="' + color + ' font-bold">' + (r.passed ? 'PASS' : 'FAIL') + '</span> &mdash; Score: <span class="font-bold text-primary">' + r.score.toFixed(3) + '</span>';  <!-- xray: ignore[JS-SEC-001] -->
-      detailEl.textContent = JSON.stringify(r.details, null, 2);
+    var r = res.ok && data.results ? data.results[judgeName] : null;
+    if (r) {
+      resultEl.innerHTML = '<span class="font-bold">' + escHtml(String(r.grade)) + '</span> &mdash; Score: <span class="font-bold text-primary">' +  // xray: ignore[JS-SEC-001] — text via escHtml
+        Number(r.score).toFixed(3) + '</span> <span class="text-slate-500">(saved as ' + escHtml(data.conversation_id) + ')</span>';
+      detailEl.textContent = JSON.stringify(r, null, 2);
       detailEl.classList.remove('hidden');
     } else {
       resultEl.textContent = data.error || 'Error';
       detailEl.classList.add('hidden');
     }
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+}
+
+async function _evalLoadConversation() {
+  var convId = document.getElementById('evalConvId').value.trim();
+  if (!convId) { toast('Enter the id of a saved conversation', 'warning'); return; }
+  try {
+    var res = await fetch(BACKEND + '/__judge/conversation/' + encodeURIComponent(convId));
+    var data = await res.json();
+    if (!res.ok) { toast(data.error || 'Failed', 'error'); return; }
+    var turns = data.turns.map(function(t) { return {role: t.role, content: t.content}; });
+    document.getElementById('evalConvTurns').value = JSON.stringify(turns, null, 2);
+    toast('Loaded ' + turns.length + ' turns', 'success');
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
 </script>

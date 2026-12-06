@@ -32,7 +32,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import ThreadingMixIn
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import psutil
 
@@ -1181,6 +1181,15 @@ class _BadRequest(ValueError):
     """A request the server refuses (answered with 400)."""
 
 
+def _judge_json(result: Any) -> dict:
+    """A judge result as JSON-ready data: the Grade enum becomes its value."""
+    from dataclasses import asdict
+
+    data = asdict(result)
+    data["grade"] = result.grade.value
+    return data
+
+
 def _req_num(key: str, raw: Any, kind: type = int, minimum: float | None = None) -> Any:
     """Request field *key* as a finite number; anything else is a 400 naming the field.
 
@@ -1512,6 +1521,8 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._handle_prompts_get()
         elif self.path.startswith("/__feedback"):
             self._handle_feedback_get()
+        elif self.path.startswith("/__judge/conversation/"):
+            self._handle_judge_conversation_get()
         elif self.path.startswith("/__gateway/stats"):
             self._handle_gateway_stats()
         elif self.path.startswith("/__gateway/routes"):
@@ -2135,9 +2146,16 @@ class ComparatorHandler(BaseHTTPRequestHandler):
     # ── zen_eval handler methods ──────────────────────────────────────────
 
     def _handle_prompts_get(self) -> None:
-        """GET /__prompts?name=X&version=N&alias=A"""
-        qs = parse_qs(urlparse(self.path).query)
+        """GET /__prompts?name=X&version=N&alias=A or /__prompts/aliases?name=X"""
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
         name = qs.get("name", [None])[0]
+        if parsed.path == "/__prompts/aliases":
+            if not name:
+                self._send_json(400, {"error": "name parameter required"})
+                return
+            self._send_json(200, zen_eval.list_aliases(name))
+            return
         version = qs.get("version", [None])[0]
         alias = qs.get("alias", [None])[0]
         if name and (version or alias):
@@ -2203,7 +2221,19 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         else:
             judge = qs.get("judge", [None])[0]
             limit = _req_num("limit", qs.get("limit", ["50"])[0], minimum=0)
-            self._send_json(200, zen_eval.get_feedback_history(judge, limit))
+            rows = zen_eval.get_feedback_history(judge, limit)
+            stats: dict[str, dict] = {}
+            for row in rows:
+                name = row["judge_name"]
+                if name not in stats:
+                    stats[name] = zen_eval.get_alignment_stats(name)
+                # no human scores yet means no measured bias: say so, don't echo the raw score
+                row["calibrated_score"] = (
+                    zen_eval.calibrate_score(name, row["auto_score"], stats=stats[name])
+                    if stats[name]["total_feedback"]
+                    else None
+                )
+            self._send_json(200, rows)
 
     def _handle_feedback_post(self, data: dict) -> None:
         """POST /__feedback — record judge feedback."""
@@ -2267,18 +2297,27 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         )
 
         results = {}
-        from dataclasses import asdict
-
         if "UserFrustration" in judges:
-            results["UserFrustration"] = asdict(zen_eval.judge_user_frustration(ctx))
+            results["UserFrustration"] = _judge_json(zen_eval.judge_user_frustration(ctx))
         if "KnowledgeRetention" in judges:
-            results["KnowledgeRetention"] = asdict(zen_eval.judge_knowledge_retention(ctx))
+            results["KnowledgeRetention"] = _judge_json(zen_eval.judge_knowledge_retention(ctx))
 
         # Optionally persist the conversation
         if data.get("save", False):
             zen_eval.save_conversation(ctx)
 
         self._send_json(200, {"conversation_id": conv_id, "results": results})
+
+    def _handle_judge_conversation_get(self) -> None:
+        """GET /__judge/conversation/{conversation_id} — a conversation saved by the POST."""
+        conv_id = unquote(urlparse(self.path).path.split("/", 3)[3])
+        ctx = zen_eval.load_conversation(conv_id)
+        if ctx is None:
+            self._send_json(404, {"error": "Conversation not found"})
+            return
+        from dataclasses import asdict
+
+        self._send_json(200, asdict(ctx))
 
     def _handle_judge_toolcall(self, data: dict) -> None:
         """POST /__judge/toolcall — evaluate tool call correctness & efficiency."""
@@ -2303,17 +2342,15 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             for e in expected_raw
         ]
 
-        from dataclasses import asdict
-
         results = {}
 
         judges = data.get("judges", ["ToolCallCorrectness", "ToolCallEfficiency"])
         if "ToolCallCorrectness" in judges:
-            results["ToolCallCorrectness"] = asdict(
+            results["ToolCallCorrectness"] = _judge_json(
                 zen_eval.judge_tool_call_correctness(actual, expected)
             )
         if "ToolCallEfficiency" in judges:
-            results["ToolCallEfficiency"] = asdict(
+            results["ToolCallEfficiency"] = _judge_json(
                 zen_eval.judge_tool_call_efficiency(
                     actual,
                     min_expected=data.get("min_calls", 1),
@@ -2725,6 +2762,11 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     "CHANGELOG.json",
                     json.dumps(session["final_result"].get("changelog", []), indent=2),
                 )
+                # DPO: skill-version pairs (chosen/rejected/margin), no prompt field; SFT: instruction/input/output
+                training = skill_optimizer.export_training_data(session["session_id"])
+                for kind in ("dpo", "sft"):
+                    if training[f"{kind}_jsonl"]:
+                        zf.writestr(f"training/{kind}.jsonl", training[f"{kind}_jsonl"] + "\n")
         buf.seek(0)
         body = buf.read()
 

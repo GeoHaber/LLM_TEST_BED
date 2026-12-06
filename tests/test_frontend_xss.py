@@ -25,8 +25,8 @@ def _read(path: str) -> str:
 
 
 def _js_function(src: str, name: str) -> str:
-    m = re.search(r"^function " + re.escape(name) + r"\(.*?^\}", src, re.S | re.M)
-    assert m, f"function {name} not found in app.js"
+    m = re.search(r"^(?:async )?function " + re.escape(name) + r"\(.*?^\}", src, re.S | re.M)
+    assert m, f"function {name} not found"
     return m.group(0)
 
 

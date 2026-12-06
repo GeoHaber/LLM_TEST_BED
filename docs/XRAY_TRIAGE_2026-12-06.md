@@ -41,7 +41,7 @@ The verdicts below are **real**, **FP** (false positive, recorded for the X_Ray_
 | Finding | Verdict |
 |---|---|
 | `skill_optimizer.cleanup_expired_sessions` (test_only) | **real, fixed**. Nothing called it, so Skill Lab sessions (skill files, results) lived as long as the server. Now swept on every `create_skill_session`. The TTL counts from the last `get_skill_session`, not from the upload, so a session in use is never swept. Red tests: `test_creating_a_session_evicts_expired_ones` and `test_a_session_in_use_does_not_expire`. |
-| `skill_optimizer.export_training_data`, `zen_eval.load_conversation`, `zen_eval.calibrate_score`, `zen_eval.list_aliases` (test_only) | real, **open**. These are built and tested but not wired to a route. Operator call: wire them (DPO/SFT export to the Skill Lab download; calibration to `/__feedback/stats`) or delete them with their tests. |
+| `skill_optimizer.export_training_data`, `zen_eval.load_conversation`, `zen_eval.calibrate_score`, `zen_eval.list_aliases` (test_only) | **real, fixed (round 9)**. Wired: training data into the Skill Lab zip, calibration into the feedback rows, conversation load and alias list as GET routes with page controls. See Round 9. |
 | `archive/` (whole folder) | **real, fixed (round 1)**. Self-declared deprecated ("do not import or call") and replaced elsewhere. Deleted; git history keeps it. |
 | 15 tracked `*.bak` files; `rust_output/` (transpiler output, 39 RS-001 findings) | real, **open**. Nothing references them. Delete once the operator agrees (`rust_output` came from an X-Ray auto-fix commit, 92b4eb3). |
 
@@ -131,3 +131,23 @@ All 31 XRAY-DOC-MISSING findings are fixed, each written by hand from the code (
 ## Round 8
 
 The operator decided to delete them: the ten tracked `.bak` copies and `rust_output/` (542 tracked files, 45 MB, including Cargo `target/` build output) are removed. Nothing referred to either. Both are in `.gitignore`, and git history keeps them.
+
+## Round 9: the test-only functions
+
+The operator chose to wire them rather than delete them. Wiring them showed that the Eval Studio panels they belong to had never worked.
+
+- `list_aliases` → `GET /__prompts/aliases?name=`. The prompt panel shows each prompt's aliases.
+- `calibrate_score` → every `GET /__feedback` row carries `calibrated_score`. It is `None` when the judge has no human-rated rows, so the raw score is never shown again under a "calibrated" label. The page labels it "cal." and its tooltip names the sample size, which includes the row itself. `calibrate_score` takes `stats=` so a page of rows costs one stats query per judge.
+- `load_conversation` → `GET /__judge/conversation/<id>`. The page judges with `save: true`, shows the id, and a Load button refills the turns. `save_conversation` appended turns on a re-save, which doubled them on load. It now replaces them.
+- `export_training_data` → the Skill Lab zip gains `training/dpo.jsonl` and `training/sft.jsonl` when the run collected any.
+- **The page spoke a contract the backend never had.** It read `data.prompts`, `data.versions`, `data.ok`, `data.stats`/`data.history` and `data.result`, and sent `judge` where the backend reads `judges`. So the prompt list was always "No prompts yet", register and record always toasted "Failed", the alignment card never filled, and the conversation judge showed "Error".
+- **The judge POST routes could not answer.** `asdict(JudgeResult)` keeps the `Grade` enum, and `json.dumps` raises on it. Now `_judge_json` sends the grade's value.
+- **Critic round.** These findings were fixed red-first:
+  - The page wrote the saved id back into the id box, so the next Judge overwrote that conversation. A loaded conversation also lost its model name and metadata. Now every Judge saves under a new id.
+  - SFT examples from a rejected round named the old skill as their instruction, and the zip now hands those out. The instruction is now the skill that produced the output.
+  - Correlation was 0.0 when undefined. It is now `None`, and the page shows `---`.
+  - "cal." on a rated row only echoed that row's human score, so it is now shown on unrated rows only.
+  - The zero-score and escaping fixes now have tests that fail when the fix is reverted.
+- Tests: `tests/test_eval_studio_wiring.py` (23). It runs the page's own functions in node against the suite server. All 5 page tests fail on the old page, and the backend tests failed before the change.
+- Suite: 1059 passed.
+- X-Ray follow-up: there is no rule for a frontend reading a field that the route it calls never returns. That class hid four broken panels. It has been filed to the X_Ray_v4 notes.
