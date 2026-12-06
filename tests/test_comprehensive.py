@@ -748,13 +748,6 @@ class TestQuestionBank:
             "README claims 100+ — add more questions or update the spec."
         )
 
-    def test_question_bank_note(self):
-        """Document the actual count vs spec claim."""
-        q_count = len(re.findall(r"\{\s*q\s*:", self.src))
-        # This test always passes but records the real count
-        print(f"\n  [INFO] Actual _QUESTION_BANK entries: {q_count} (spec claims 100+)")
-        assert True
-
 
 # ==============================================================================
 # 9. Judge Fallback Prompt — All Required JSON Keys
@@ -837,7 +830,7 @@ class TestModelScanning:
 
     def test_ignores_non_gguf(self):
         txt = os.path.join(self._DIR, "readme.txt")
-        with open(txt, "w") as f:
+        with open(txt, "w", encoding="utf-8") as f:
             f.write("not a model\n")
         models = cb.scan_models([self._DIR])
         names = [m["name"] for m in models]
@@ -1235,30 +1228,21 @@ class TestModelDirConfig:
         assert '"AI"' in src or "'AI'" in src, "Default model dir must reference ~/AI/Models"
 
     def test_readme_and_code_dir_consistency(self):
-        """README says C:\\AI\\Models but code uses ~/AI/Models.
-        This test documents the known discrepancy.
-        """
+        """Every model folder the README promises is one the backend scans."""
         readme_path = os.path.join(REPO_ROOT, "README.md")
         with open(readme_path, encoding="utf-8") as f:
             readme = f.read()
         src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
         with open(src_path, encoding="utf-8") as f:
             src = f.read()
-
-        readme_mentions_c_ai = "C:\\AI\\Models" in readme
-        src_uses_home = "Path.home()" in src
-
-        if readme_mentions_c_ai and src_uses_home:
-            import warnings
-
-            warnings.warn(
-                "DOCUMENTATION BUG: README says 'C:\\AI\\Models' but backend uses "
-                "Path.home() / 'AI' / 'Models'. These only match if the user's home "
-                "is C:\\. Update README.md to say '~/AI/Models' or set ZENAI_MODEL_DIR=C:\\AI\\Models.",
-                UserWarning,
-            )
-        # Always pass — this is a documentation issue, not a code failure
-        assert True
+        promised = {
+            r"C:\AI\Models": r'"C:\\AI\\Models"',
+            "ZENAI_MODEL_DIR": '"ZENAI_MODEL_DIR"',
+            r"%USERPROFILE%\AI\Models": 'Path.home() / "AI" / "Models"',
+        }
+        for in_readme, in_code in promised.items():
+            assert in_readme in readme, f"README no longer mentions {in_readme}"
+            assert in_code in src, f"README promises {in_readme}, backend does not scan it"
 
 
 # ==============================================================================

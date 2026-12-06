@@ -245,7 +245,7 @@ function populateModelLibrary() {
     const ctxBadge = m.context_length ? `<span class="px-1 py-0.5 bg-sky-100 dark:bg-sky-900/30 text-sky-500 text-[8px] rounded font-bold">${(m.context_length/1024).toFixed(0)}K ctx</span>` : '';
     const paramsBadge = m.parameters ? `<span class="px-1 py-0.5 bg-violet-100 dark:bg-violet-900/30 text-violet-500 text-[8px] rounded font-bold">${escHtml(m.parameters)}</span>` : '';
     const metaBadges = (arch || ctxBadge || paramsBadge) ? `<div style="display:flex;gap:3px;margin-top:2px;">${arch}${paramsBadge}${ctxBadge}</div>` : '';
-    return `<tr class="model-row ${sel?'selected':''}" onclick="toggleModel('local:${idx}','${escHtml(m.path.replace(/\\/g,'\\\\'))}')" id="modelrow-local:${idx}">
+    return `<tr class="model-row ${sel?'selected':''}" onclick="toggleModel(${jsArg('local:' + idx)},${jsArg(m.path)})" id="modelrow-local:${idx}">
       <td class="px-3 py-1.5 font-medium flex items-center gap-1.5 cursor-pointer">
         <span class="w-1.5 h-1.5 rounded-full ${sel?'bg-primary':'bg-slate-300 dark:bg-slate-600'} shrink-0"></span>
         <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
@@ -255,7 +255,7 @@ function populateModelLibrary() {
         </div>
       </td>
       <td class="px-2 py-1.5 text-slate-500 text-[10px]">${size}</td>
-      <td class="px-2 py-1.5 text-slate-500 text-[10px]">${quant}</td>
+      <td class="px-2 py-1.5 text-slate-500 text-[10px]">${escHtml(quant)}</td>
       <td class="px-1 py-1.5">${fit}</td>
     </tr>`;
   }).join('');
@@ -309,7 +309,7 @@ function sortModels(col) {
     const sel   = selectedModels.includes(`local:${idx}`);
     const fit   = _modelFitness(m.size_gb || 0);
     const meta  = _localMeta(m, isDark);
-    return `<tr class="model-row ${sel?'selected':''}" onclick="toggleModel('local:${idx}','${escHtml(m.path.replace(/\\/g,'\\\\'))}')" id="modelrow-local:${idx}">
+    return `<tr class="model-row ${sel?'selected':''}" onclick="toggleModel(${jsArg('local:' + idx)},${jsArg(m.path)})" id="modelrow-local:${idx}">
       <td class="px-3 py-1.5 font-medium flex items-center gap-1.5 cursor-pointer">
         <span class="w-1.5 h-1.5 rounded-full ${sel?'bg-primary':'bg-slate-300 dark:bg-slate-600'} shrink-0"></span>
         <div style="min-width:0;display:flex;flex-direction:column;gap:3px;">
@@ -318,7 +318,7 @@ function sortModels(col) {
         </div>
       </td>
       <td class="px-2 py-1.5 text-slate-500 text-[10px]">${size}</td>
-      <td class="px-2 py-1.5 text-slate-500 text-[10px]">${quant}</td>
+      <td class="px-2 py-1.5 text-slate-500 text-[10px]">${escHtml(quant)}</td>
       <td class="px-1 py-1.5">${fit}</td>
     </tr>`;
   }).join('');
@@ -334,6 +334,16 @@ function _autoPickJudge() {
 
 function escHtml(s) {
   return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// A value passed as a JS argument inside an HTML event attribute (onclick="f(${jsArg(x)})"):
+// JSON-quote it for JS, then escape it for the attribute. Never add quotes around it.
+function jsArg(v) {
+  return escHtml(JSON.stringify(String(v)));
+}
+
+function slExampleButton(name) {
+  return '<button onclick="slLoadExample(' + jsArg(name) + ')" class="sl-example-btn">' + escHtml(name) + '</button>';
 }
 
 function _getZenaModel() {
@@ -521,7 +531,7 @@ function updateOnlineModelsGrid() {
     const mid = `online:${id}`;
     const sel = selectedModels.includes(mid);
     return `<div class="flex items-center justify-between px-3 py-1.5 text-[11px] ${hasKey?'cursor-pointer hover:bg-primary/5':''} ${sel?'bg-primary/10 text-primary':''}" 
-      onclick="${hasKey?`toggleModel('${mid}','${id}')`:''}" style="${!hasKey?'opacity:.45':''}" title="${!hasKey?'API key required':''}">
+      onclick="${hasKey?`toggleModel(${jsArg(mid)},${jsArg(id)})`:''}" style="${!hasKey?'opacity:.45':''}" title="${!hasKey?'API key required':''}">
       <span class="font-medium flex items-center gap-1.5">
         <span class="w-1.5 h-1.5 rounded-full ${sel?'bg-primary':'bg-slate-400'} shrink-0"></span>
         ${m.name}
@@ -2156,7 +2166,6 @@ function renderDiscoverResults(models) {
       : '';
     const dlCount = _fmtDl(m.downloads || 0);
     const likes = m.likes || 0;
-    const repoId = (m.id || '').replace(/'/g, "\\'");
     const shortId = _escHtml(m.id || '');
     const safeAuthor = _escHtml(author);
     const modDate = m.lastModified ? new Date(m.lastModified) : null;
@@ -2172,7 +2181,7 @@ function renderDiscoverResults(models) {
 
     return `
 <div class="mcard" style="--mc:${trusted?'#f59e0b':'#6366f1'};border-left-color:${trusted?'#f59e0b':'#6366f1'};cursor:pointer;"
-     onclick="selectDiscoverModel('${repoId}')" title="Click to select for download">
+     onclick="selectDiscoverModel(${jsArg(m.id || '')})" title="Click to select for download">
   <div style="min-width:0;">
     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
       <span style="font-size:12px;font-weight:800;color:${isDark?'#f1f5f9':'#1e293b'};word-break:break-all;">${shortId}</span>
@@ -2240,7 +2249,7 @@ function renderCatalog() {
     const context = _ctxCompact(m.params_preset?.n_ctx);
     return `
 <div class="mcard${isSel?' card-sel':''}" style="--mc:${m.color};border-left-color:${m.color};"
-     onclick="selectCatalogCard('${m.id}')" title="${m.desc}">
+     onclick="selectCatalogCard(${jsArg(m.id)})" title="${escHtml(m.desc)}">
   <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
     <div style="min-width:0;">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
@@ -2505,8 +2514,8 @@ function refreshActiveDownloads() {
             <div class="flex items-center gap-1.5 mt-0.5">${statDot}${statText}</div>
           </div>
         </div>
-        ${!isDone && !isError ? `<button onclick="cancelDownload('${jobId}')" class="p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-900/20 text-slate-400 hover:text-red-500 transition-colors"><span class="material-symbols-outlined" style="font-size:16px;">cancel</span></button>` : ''}
-        ${isDone ? `<button onclick="deleteDlCard('${jobId}')" class="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 transition-colors"><span class="material-symbols-outlined" style="font-size:16px;">close</span></button>` : ''}
+        ${!isDone && !isError ? `<button onclick="cancelDownload(${jsArg(jobId)})" class="p-1.5 rounded hover:bg-red-50 dark:hover:bg-red-900/20 text-slate-400 hover:text-red-500 transition-colors"><span class="material-symbols-outlined" style="font-size:16px;">cancel</span></button>` : ''}
+        ${isDone ? `<button onclick="deleteDlCard(${jsArg(jobId)})" class="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 transition-colors"><span class="material-symbols-outlined" style="font-size:16px;">close</span></button>` : ''}
       </div>
       ${!isDone && !isError ? `
       <div class="mt-1">
@@ -3543,7 +3552,7 @@ function _renderScoutPanel() {
         <div class="flex items-center gap-1 flex-wrap mb-2">${caps}</div>
         <div class="flex items-center justify-between text-[10px] text-slate-500">
           <span>${dl} ${likes}</span>
-          <span class="text-primary font-bold cursor-pointer hover:underline" onclick="window.open('https://huggingface.co/${escHtml(m.repo_id || m.id || '')}','_blank')">View →</span>
+          <span class="text-primary font-bold cursor-pointer hover:underline" onclick="window.open(${jsArg('https://huggingface.co/' + (m.repo_id || m.id || ''))},'_blank')">View →</span>
         </div>
       </div>`;
     });

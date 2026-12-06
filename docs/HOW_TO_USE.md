@@ -198,7 +198,7 @@ Zena is the built-in AI assistant (this app itself).
 
 ## API Reference (for LLMs)
 
-All endpoints accept/return JSON. CORS is open (`*`).
+All endpoints accept/return JSON. CORS allows only `localhost` and `127.0.0.1` origins (any port); other sites are refused.
 
 ### `GET /__system-info`
 Returns detected models, system RAM, GPU info.

@@ -1273,10 +1273,10 @@ async function _evalRefreshPrompts() {
       html += '<div class="flex items-center justify-between p-2 rounded bg-surface border border-slate-700">' +
         '<div><span class="font-semibold text-primary">' + escHtml(p.name) + '</span>' +
         '<span class="text-slate-500 ml-2">' + (p.versions || p.latest_version || '?') + ' version(s)</span></div>' +
-        '<button onclick="_evalLoadPromptVersions(\'' + escHtml(p.name) + '\')" class="text-[11px] text-primary hover:text-primary/80 font-bold">View</button>' +
+        '<button onclick="_evalLoadPromptVersions(' + jsArg(p.name) + ')" class="text-[11px] text-primary hover:text-primary/80 font-bold">View</button>' +
       '</div>';
     });
-    list.innerHTML = html;  <!-- xray: ignore[JS-SEC-001] -->
+    list.innerHTML = html;  // xray: ignore[JS-SEC-001] — names via escHtml/jsArg; version counts are ints
   } catch (e) { toast('Failed to load prompts: ' + e.message, 'error'); }
 }
 
@@ -1300,7 +1300,7 @@ async function _evalLoadPromptVersions(name) {
     if (data.aliases) {
       html += '<div class="mt-2 text-[11px] text-slate-500">Aliases: ' + data.aliases.map(function(a) { return '<span class="text-primary">' + escHtml(a.alias) + '</span> &rarr; v' + escHtml(String(a.version)); }).join(', ') + '</div>';
     }
-    list.innerHTML = html;  <!-- xray: ignore[JS-SEC-001] -->
+    list.innerHTML = html;  // xray: ignore[JS-SEC-001] — text via escHtml; v.version is an int
   } catch (e) { toast('Error: ' + e.message, 'error'); }
 }
 
@@ -1716,7 +1716,7 @@ function slLoadExamples() {
     var el = document.getElementById('slExampleList');
     if (!data.examples || data.examples.length === 0) { el.innerHTML = '<span style="font-size:10px;color:#475569;">No examples</span>'; return; }
     el.innerHTML = data.examples.map(function(ex) {
-      return '<button onclick="slLoadExample(\'' + escHtml(ex.name) + '\')" class="sl-example-btn">' + escHtml(ex.name) + '</button>';
+      return slExampleButton(ex.name);
     }).join('');
   }).catch(function() {
     document.getElementById('slExampleList').innerHTML = '<span style="font-size:10px;color:#f87171;">Failed to load</span>';

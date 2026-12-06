@@ -194,6 +194,7 @@ def create_skill_session(skill_files: dict, file_list: list) -> dict:
         "created_at": time.time(),
     }
 
+    cleanup_expired_sessions()  # the only place sessions are added, so the only sweep needed
     with _skill_sessions_lock:
         _skill_sessions[session_id] = session
 
@@ -207,17 +208,21 @@ def create_skill_session(skill_files: dict, file_list: list) -> dict:
 
 def get_skill_session(session_id: str) -> Optional[dict]:
     with _skill_sessions_lock:
-        return _skill_sessions.get(session_id)
+        session = _skill_sessions.get(session_id)
+        if session is not None:
+            session["last_seen"] = time.time()  # every handler reads through here
+        return session
 
 
-def cleanup_expired_sessions():  # xray: ignore[DESTRUCT-007]
-    """Remove sessions older than SESSION_TTL."""
+def cleanup_expired_sessions():  # xray: ignore[DESTRUCT-007] — deletes only expired, idle sessions
+    """Remove sessions idle (not created or read) for longer than SESSION_TTL."""
     now = time.time()
     with _skill_sessions_lock:
         expired = [
             sid
             for sid, s in _skill_sessions.items()
-            if now - s.get("created_at", now) > SESSION_TTL and s.get("status") not in ("running",)
+            if now - max(s.get("created_at", now), s.get("last_seen", 0)) > SESSION_TTL
+            and s.get("status") not in ("running",)
         ]
         for sid in expired:
             del _skill_sessions[sid]

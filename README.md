@@ -95,7 +95,7 @@ pip install -r requirements.txt
 ## 🗂️ Model Storage
 
 Drop `.gguf` files into **`C:\AI\Models`** — they are auto-detected on startup and after each download.  
-The backend also checks `%USERPROFILE%\\AI\\Models`, a repo-local `models/` folder, and `ZENAI_MODEL_DIR` when set.
+The backend also checks `%USERPROFILE%\AI\Models`, a repo-local `models/` folder, and `ZENAI_MODEL_DIR` when set.
 
 ---
 

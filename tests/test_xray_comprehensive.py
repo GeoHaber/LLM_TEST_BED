@@ -855,11 +855,10 @@ class TestHowToUseAccuracy:
     def test_documents_port_8123(self):
         assert "8123" in self.doc
 
-    def test_cors_documentation_outdated(self):
-        """HOW_TO_USE says CORS is open (*) but it's now restricted — flag this."""
-        if "CORS is open" in self.doc:
-            # This is a documentation bug - CORS was tightened but doc wasn't updated
-            assert True  # Flagged in analysis, test documents the discrepancy
+    def test_cors_documentation_matches_the_server(self):
+        """The server only allows localhost origins; the doc must not say CORS is open."""
+        assert "CORS is open" not in self.doc
+        assert "localhost" in self.doc
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

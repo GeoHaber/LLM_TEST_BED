@@ -217,7 +217,7 @@ class TestModelScanning:
         """Only .gguf files should be found."""
         with tempfile.TemporaryDirectory() as td:
             txt = os.path.join(td, "readme.txt")
-            with open(txt, "w") as f:
+            with open(txt, "w", encoding="utf-8") as f:
                 f.write("hello")
             bin_file = os.path.join(td, "model.bin")
             with open(bin_file, "wb") as f:

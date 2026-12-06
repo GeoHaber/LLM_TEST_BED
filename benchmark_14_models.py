@@ -327,9 +327,8 @@ def main():
         "judge_model": judge["name"],
         "rankings": rankings,
     }
-    with open(
-        "benchmark_results.json", "w"
-    ) as f:  # xray: ignore[PY-008]  # xray: ignore[DESTRUCT-006]
+    # xray: ignore[DESTRUCT-006] — the script's own results file, rewritten each run
+    with open("benchmark_results.json", "w", encoding="utf-8") as f:
         json.dump(output, f, indent=2)
     print("\n  Results saved to benchmark_results.json")  # xray: ignore[PY-004]
     print()  # xray: ignore[PY-004]

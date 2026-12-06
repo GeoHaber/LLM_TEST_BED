@@ -153,6 +153,23 @@ class TestSessions:
         assert cleaned == 0
         assert so.get_skill_session(sid) is not None
 
+    def test_creating_a_session_evicts_expired_ones(self):
+        # Nothing else calls cleanup: without this, sessions live as long as the server.
+        old = so.create_skill_session({"SKILL.md": SAMPLE_SKILL}, ["SKILL.md"])["session_id"]
+        with so._skill_sessions_lock:
+            so._skill_sessions[old]["created_at"] = time.time() - so.SESSION_TTL - 10
+        so.create_skill_session({"SKILL.md": SAMPLE_SKILL}, ["SKILL.md"])
+        assert so.get_skill_session(old) is None
+
+    def test_a_session_in_use_does_not_expire(self):
+        # The TTL counts from the last access, not from the upload.
+        sid = so.create_skill_session({"SKILL.md": SAMPLE_SKILL}, ["SKILL.md"])["session_id"]
+        with so._skill_sessions_lock:
+            so._skill_sessions[sid]["created_at"] = time.time() - so.SESSION_TTL - 10
+        assert so.get_skill_session(sid) is not None  # the user is still on it
+        assert so.cleanup_expired_sessions() == 0
+        assert so.get_skill_session(sid) is not None
+
 
 # ── Upload / zip extraction ──────────────────────────────────────────────────
 

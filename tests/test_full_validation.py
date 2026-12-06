@@ -1326,20 +1326,20 @@ class TestDocumentationAccuracy:
 
     def test_changelog_mentions_threading(self):
         changelog = os.path.join(REPO_ROOT, "CHANGELOG.md")
-        with open(changelog) as f:
+        with open(changelog, encoding="utf-8") as f:
             content = f.read()
         assert "ThreadingHTTPServer" in content or "thread" in content.lower()
 
     def test_run_me_bat_port_matches_backend(self):
         bat = os.path.join(REPO_ROOT, "Run_me.bat")
-        with open(bat) as f:
+        with open(bat, encoding="utf-8") as f:
             bat_content = f.read()
         assert "8123" in bat_content, "Run_me.bat must reference port 8123"
         assert "comparator_backend" in bat_content
 
     def test_requirements_has_core_deps(self):
         reqs = os.path.join(REPO_ROOT, "requirements.txt")
-        with open(reqs) as f:
+        with open(reqs, encoding="utf-8") as f:
             content = f.read().lower()
         for dep in ("psutil", "huggingface", "llama"):
             assert dep in content, f"requirements.txt missing core dep: {dep}"
