@@ -1190,6 +1190,7 @@ class TestJudgePathSafety:
                 f.write(b"\x00" * (200 * 1024 * 1024))
 
             handler = cb.ComparatorHandler.__new__(cb.ComparatorHandler)
+            handler.model_dirs = [tmpdir]
             result = handler._resolve_judge_path("local:best", [a, b_model])
             assert result == b_model, "Should pick the largest file as judge"
 
@@ -1200,6 +1201,7 @@ class TestJudgePathSafety:
                 f.write(b"\x00" * (10 * 1024 * 1024))
 
             handler = cb.ComparatorHandler.__new__(cb.ComparatorHandler)
+            handler.model_dirs = [tmpdir]
             result = handler._resolve_judge_path("qwen-7b", [model_path])
             assert result == model_path
 
@@ -1212,10 +1214,10 @@ class TestJudgePathSafety:
         """After fix, judge path must pass _is_safe_model_path before use."""
         import inspect
 
-        comparison_src = inspect.getsource(cb.ComparatorHandler._handle_comparison)
-        # The fixed code must call _is_safe_model_path on the judge path
-        assert "_is_safe_model_path" in comparison_src, (
-            "SECURITY: _handle_comparison must validate judge_path with _is_safe_model_path"
+        # Behaviour is pinned in test_compare_pipeline.py; this keeps the check in place.
+        judge_src = inspect.getsource(cb.ComparatorHandler._resolve_judge_path)
+        assert "_is_safe_model_path" in judge_src, (
+            "SECURITY: _resolve_judge_path must validate the judge with _is_safe_model_path"
         )
 
 

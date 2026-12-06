@@ -542,7 +542,7 @@ class TestServerSecurity:
         assert "llama-cpp-python" in src
 
     def test_model_path_validation_in_comparison(self):
-        src = inspect.getsource(cb.ComparatorHandler._handle_comparison)
+        src = inspect.getsource(cb._compare_request)
         assert "_is_safe_model_path" in src
 
     def test_model_path_validation_in_chat(self):

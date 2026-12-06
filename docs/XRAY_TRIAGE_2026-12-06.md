@@ -47,12 +47,12 @@ The verdicts below are **real**, **FP** (false positive, recorded for the X_Ray_
 
 ## Duplicates and twins (XRAY-DUPLICATE 22, XRAY-TWIN 53)
 
-- **`adk_optimizer.py` vs `skill_optimizer.py`:** about 30 twin and duplicate sites. `_optimize_async` and `optimize` (94% shared callees), `_score_skill`, `_analyze_skill_async`/`analyze_skill`, and `_analyze_failures`. **Real, open (SSOT).** One loop with a pluggable "ask" backend should serve both. This is the largest real finding. It needs a characterization test of the loop before any merge.
-- **`comparator_backend._run_one` vs `_thread_infer`:** 100% shared callees. **Real, open.** The parallel and sequential inference paths duplicate load → measure RAM → infer → score.
-- **`_handle_comparison` vs `_handle_stream_comparison`:** **Real, open.** The same parameter parsing and validation block.
-- **`_discover_hf_models` vs `_scout_hf_trending` vs `_scout_tool_ecosystem`:** **Real, open.** The same HfApi query and shaping.
-- **The 7 `_handle_skill_lab_*` handlers:** the same "parse session id, look it up, 404" block. **Real, open:** one `_skill_session_or_404()` helper.
-- **`get_system_info` vs `get_system_info_cached`:** **Real, open.** The cached function rebuilds part of the uncached one.
+- **`adk_optimizer.py` vs `skill_optimizer.py`:** about 30 twin and duplicate sites. `_optimize_async` and `optimize` (94% shared callees), `_score_skill`, `_analyze_skill_async`/`analyze_skill`, and `_analyze_failures`. **Real, fixed (round 3).** `ADKSkillOptimizer` is now a `SkillOptimizer` that overrides only `_chat`. The fork had drifted into a crash: it had no `patience` parameter, so the backend's `optimize(..., patience=...)` raised TypeError on every Gemini run, and it never collected DPO/SFT data. Pinned by `tests/test_adk_optimizer.py` (fake `google.adk`, same scripted model for both, red first).
+- **`comparator_backend._run_one` vs `_thread_infer`:** 100% shared callees. **Real, fixed (round 3).** One `_infer_one` + `_run_models_parallel` serves both endpoints.
+- **`_handle_comparison` vs `_handle_stream_comparison`:** **Real, fixed (round 3).** One `_compare_request` validates both. The merge found a **SEC bug**: the judge was picked from the *unvalidated* model list (or an explicit `judge_model` path), so any `.gguf` on disk could be loaded as judge. `_resolve_judge_path` now only returns paths inside the model folders. It also found drift: the stream path dropped measured fields that `/mixed` reported. Pinned by `tests/test_compare_pipeline.py` (both endpoints, same results; nothing loaded from outside).
+- **`_discover_hf_models` vs `_scout_hf_trending` vs `_scout_tool_ecosystem`:** **Real, fixed (round 3).** `_hf_gguf_models` + `_hf_card` are shared. A missing `huggingface_hub` now gets one message from all three (it used to get three different ones). Pinned by `tests/test_hf_model_cards.py`.
+- **The 7 `_handle_skill_lab_*` handlers:** the same "parse session id, look it up, 404" block. **Real, fixed (round 3):** `_skill_session_or_404()` / `_skill_session_from_path()`. A query string used to become part of the session id. Pinned by `tests/test_skill_lab_routes.py`.
+- **`get_system_info` vs `get_system_info_cached`:** **Real, fixed (round 3).** Both use `_annotate_model_fitness`. They had drifted: fresh calls judged `fits_vram` against the unrounded VRAM sum, while cached calls used the rounded figure, so the same model could flip between fitting and not fitting. Fitness is now judged against the VRAM figure that is reported. Pinned by `tests/test_system_info_fitness.py`.
 - **`db_get_results`/`db_get_elo`, `get_feedback_history`/`list_prompts`, `_extract_scores_regex`/`_normalise_scores`:** **Intended.** These are the same small SQL or row-to-dict shape over different tables. Merging them would hide the column lists.
 - **`benchmark_14_models.main` vs `stress_test_parallel.main` vs `download_model.main`:** **Intended.** These are separate CLI scripts whose print banners look alike.
 
@@ -78,4 +78,15 @@ The verdicts below are **real**, **FP** (false positive, recorded for the X_Ray_
 - **`.venv`:** has an editable `zen-core-libs 0.5.0` installed from an old path (`Documents\GitHub\GeorgeHaber\zen_core_libs`). `PYTHONPATH=../zen_core_libs` hides it.
 - **`_cors_headers`:** answers `Origin: null` (file://) with `Access-Control-Allow-Origin: http://127.0.0.1:8123`, which a browser rejects. Its comment says file:// is allowed. **Open:** either allow `null` or fix the comment.
 - **zen_core_libs `gguf_utils.extract_gguf_metadata`:** reads `general.file_type` (a uint32) as UTF-8 bytes. Reported to the zen_core_libs session.
+- **Speculative decoding never runs:** `_get_or_load_model` builds `llama_cpp.LlamaDraftModel(model_path=..., num_pred_tokens=8)`. That class is abstract and takes neither argument (pyright reports this when llama_cpp is installed; CI does not install it). The call always throws, and the `except` prints and loads without a draft. **Open, pre-existing.** The likely fix is `llama_speculative.LlamaPromptLookupDecoding(num_pred_tokens=...)`, or an honest "draft models unsupported".
 - **`ruff format`:** moves a trailing `# xray: ignore[...]` off a wrapped call onto its closing line, which silently drops the suppression. Recorded for the X_Ray_v4 session.
+
+## Round 3 result
+
+Full suite after the critic's fixes: 982 passed, exit 0. `xray4 diff` against the baseline: 21 new, 78 resolved, 226 still open (304 → 247). The two "new" HIGH JS-SEC-001 entries are moved sinks (FP class 6 in the notes; model_comparator.html:1718 shows up as both new and resolved). The three new XRAY-DOC-MISSING entries are fixed.
+
+The critic found four more problems, all fixed with red tests first:
+- The merged pipeline timed model loading as generation, so a cold model's tok/s dropped by about 4x. `time_ms` and `tokens_per_sec` now cover generation only, and `load_time_ms` is reported on its own.
+- A new event loop for every Gemini call would break the async client after the first call. The optimizer now keeps one loop.
+- A malformed number (`n_ctx: "abc"`) dropped the connection. It is now a 400.
+- The timeout path and the order of stream events had no tests. Both are now pinned.
