@@ -60,17 +60,25 @@ zen_core_libs (pip install -e)
 
 ## 🚀 Quick Start
 
+The app runs on **Python 3.14**, in this folder's own `.venv`. `zen_core_libs` is the sibling checkout `../zen_core_libs`.
+
+### Set up once
+
+```bash
+uv venv --python 3.14 .venv
+uv pip install --python .venv/Scripts/python.exe -r requirements.txt -e ../zen_core_libs --only-binary llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+```
+
+`llama-cpp-python` is source-only on PyPI. The extra index has prebuilt Windows builds, so no C++ compiler is needed.
+
 ### Windows — one click
-Double-click **`Run_me.bat`**. It starts the backend and opens the UI automatically.
+Double-click **`Run_me.bat`**. It starts the backend with `.venv`'s Python and opens the UI. It never falls back to another Python on the machine. If `.venv` is missing or cannot import `zen_core_libs`, it prints the setup above and stops.
 
 ### Manual
 
 ```bash
-# Install Python dependencies (once)
-pip install -r requirements.txt
-
 # Start the backend (serves UI + API on port 8123)
-python comparator_backend.py
+.venv/Scripts/python.exe comparator_backend.py
 
 # Open in browser
 # http://127.0.0.1:8123

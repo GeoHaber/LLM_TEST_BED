@@ -10,6 +10,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Skill Lab download zip includes `training/dpo.jsonl` and `training/sft.jsonl` when the run collected training data
 - `tests/test_eval_studio_wiring.py` — runs the page's Eval Studio functions in node against the live backend
 
+### Changed
+- One Python: `Run_me.bat` starts the backend with the project's Python 3.14 `.venv`, and nothing else. It used to try a Store Python 3.13, then `py -3`, then `python`. On this machine `py -3` is a 3.14 without `zen_core_libs`, so the backend could not start from the launcher. Without a working `.venv`, the launcher prints the one-time setup (prebuilt `llama-cpp-python`, no compiler needed) and stops before touching port 8123.
+
 ### Fixed
 - Eval Studio panels were empty or reported failure: the page read response shapes the backend never sent (`data.prompts`, `data.versions`, `data.ok`, `data.stats`, `data.result`) and sent `judge` where the backend reads `judges`
 - `POST /__judge/conversation` and `/__judge/toolcall` always failed: the `Grade` enum is not JSON. Results now send the grade as text

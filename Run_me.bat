@@ -8,14 +8,24 @@ if "%SWARM_MODELS_DIR%"=="" set "SWARM_MODELS_DIR=C:\Ai\Models"
 if "%PATH:C:\Ai\_bin;=%"=="%PATH%" set "PATH=C:\Ai\_bin;%PATH%"
 
 set "ROOT=%~dp0"
-set "PYEXE=%LocalAppData%\Microsoft\WindowsApps\python3.13.exe"
-if exist "%PYEXE%" goto python_ready
-where py >nul 2>&1
-if not errorlevel 1 (
-    set "PYEXE=py -3"
-    goto python_ready
-)
-set "PYEXE=python"
+:: One interpreter: this project's Python 3.14 venv. No fallback to whatever
+:: other Python is installed - that one may lack zen_core_libs or gguf.
+set "PYEXE=%ROOT%.venv\Scripts\python.exe"
+if not exist "%PYEXE%" goto setup_needed
+"%PYEXE%" -c "import zen_core_libs, gguf" >nul 2>&1
+if errorlevel 1 goto setup_needed
+goto python_ready
+
+:setup_needed
+echo.
+echo This project's Python 3.14 environment is missing or incomplete:
+echo   %ROOT%.venv
+echo Set it up once, from this folder:
+echo   uv venv --python 3.14 .venv
+echo   uv pip install --python .venv\Scripts\python.exe -r requirements.txt -e ..\zen_core_libs --only-binary llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
+echo.
+pause
+exit /b 1
 
 :python_ready
 echo Stopping any old servers on port 8123...

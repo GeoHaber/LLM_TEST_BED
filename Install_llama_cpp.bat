@@ -14,8 +14,8 @@ cd /d "%~dp0"
 if exist ".venv\Scripts\activate.bat" (
     call .venv\Scripts\activate.bat
 ) else (
-    echo No .venv found. Create one with: py -3.12 -m venv .venv
-    echo Then run: .venv\Scripts\activate.bat
+    echo No .venv found. Create the Python 3.14 venv - Run_me.bat prints the full setup:
+    echo   uv venv --python 3.14 .venv
     echo Then run this script again.
     exit /b 1
 )
