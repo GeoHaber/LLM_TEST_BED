@@ -113,3 +113,17 @@ All 31 XRAY-DOC-MISSING findings are fixed, each written by hand from the code (
 - 2 JS-SEC-001: moved sinks (FP class 6).
 - 2 XRAY-TWIN: `_handle_results_get`/`_handle_feedback_get` and discover/scout share a 14-node "parse the query, answer JSON" shape for different routes. Intended.
 - 3 SEC-008 in `tests/test_adk_optimizer.py`: `api_key="test-key"` passed to a fake ADK. FP class 7 (a dummy literal in a test, flagged by parameter name). Sent to the X_Ray_v4 notes.
+
+## Round 7: test sleeps, and what they were hiding
+
+- **The suite ran a real `pip install llama-cpp-python` on every run.** Six accepted install tests started pip in the test venv: a llama.cpp source build in a child process that outlived pytest. `conftest.py` now swaps in a stand-in for any `pip install` process, so `_run_install`'s real code runs but pip never does. `tests/test_no_real_pip.py` checks this. The stand-in can also exit nonzero, which finally tests the "pip failed" branch.
+- **Sleeps removed:**
+  - The rate limiter takes a clock (now `time.monotonic`), and its four window tests move a fake clock instead of sleeping.
+  - Job-status checks poll with a deadline (`wait_for_job`) instead of sleeping once and checking once.
+  - Seven files each started a single-threaded server on a fixed port and polled until it answered. Two pairs shared ports 18125 and 18130, which SO_REUSEADDR let both bind on Windows. Now there is one threaded server on a free port, built in conftest; it is listening as soon as it exists, so there is nothing to wait for.
+  - `test_llm_integration` serves on a free port too.
+  - Suite: 40–48 s → 36 s.
+- **SEC: `/__install-llama` ran pip with anything appended.** The only check was the prefix `pip install llama-cpp-python`, so extra packages, `--index-url`, local paths or git URLs passed, and installing a package runs its code. An old test even pinned `…; rm -rf /` as accepted. `_allowed_pip_argv` now accepts exactly the commands `recommend_llama_build` offers (an optional `==version`, the abetlen wheel index, flags that change nothing about what is installed).
+- **SEC: cross-site POSTs.** The backend parsed every POST body as JSON whatever its content type, so any web page could send a text/plain "simple" POST (no CORS preflight) and start installs, downloads or deletes. POSTs must now be `application/json` (415 otherwise), which forces the preflight that `_cors_headers` refuses. All 22 POSTs in the UI already send JSON. Tests: `tests/test_install_and_csrf.py`.
+- Suite: 1036 passed, exit 0. pyright 0.
+- Known, not fixed: `test_llm_integration` sets `ComparatorHandler.model_dirs` for the rest of the run, and `test_zombie_and_process_audit` asserts that an unused port (18131) is free, which cannot fail.

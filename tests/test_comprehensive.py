@@ -49,33 +49,13 @@ from frontend_source import frontend_source
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
+# ── test server ────────────────────────────────────────────────────────────────
+from conftest import SUITE_PORT, wait_for_job  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-# ── test server ────────────────────────────────────────────────────────────────
-_TEST_PORT = 18125
+_TEST_PORT = SUITE_PORT
 _BASE = f"http://127.0.0.1:{_TEST_PORT}"
-_server_started = threading.Event()
-
-
-def _start_once():
-    """Lazy-start test server exactly once across all test classes."""
-    global _started
-    if _server_started.is_set():
-        return
-    from http.server import HTTPServer
-
-    srv = HTTPServer(("127.0.0.1", _TEST_PORT), cb.ComparatorHandler)
-    t = threading.Thread(target=srv.serve_forever, daemon=True)
-    t.start()
-    # Wait up to 5 s
-    for _ in range(50):
-        try:
-            urllib.request.urlopen(f"{_BASE}/__health", timeout=1)  # nosec B310
-            _server_started.set()
-            return
-        except Exception:
-            time.sleep(0.1)
-    raise RuntimeError("Test server never became ready")
 
 
 def _get(path: str, headers: dict | None = None, timeout: int = 5):
@@ -362,9 +342,11 @@ class TestRateLimiter:
         assert rl.allow("9.8.7.6") is True, "Different IPs must not share limits"
 
     def test_window_expiry(self):
-        rl = cb._RateLimiter(max_requests=1, window_sec=0.1)
+        now = [1000.0]
+        rl = cb._RateLimiter(max_requests=1, window_sec=0.1, clock=lambda: now[0])
         rl.allow("1.2.3.4")
-        time.sleep(0.15)
+        assert rl.allow("1.2.3.4") is False
+        now[0] += 0.15
         assert rl.allow("1.2.3.4") is True, "Window expiry must reset the counter"
 
     def test_remaining_decrements(self):
@@ -523,10 +505,6 @@ class TestSystemInfoAPI:
 
 class TestHTTPAPISurface:
     """All documented endpoints must exist and return correct status codes."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_once()
 
     def test_health_endpoint(self):
         status, _, body = _get("/__health")
@@ -975,10 +953,6 @@ class TestInferenceTimeoutClamping:
 class TestCORSPolicy:
     """CORS must not use wildcard and must reflect localhost origins."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_once()
-
     def test_no_wildcard_cors(self):
         _, headers, _ = _get("/__health", headers={"Origin": "http://localhost:8123"})
         acao = headers.get("Access-Control-Allow-Origin", "")
@@ -1133,10 +1107,6 @@ class TestModelDiscovery:
 class TestInstallJobManagement:
     """_install_jobs tracking is correct."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_once()
-
     def test_install_jobs_dict_exists(self):
         assert hasattr(cb, "_install_jobs")
         assert isinstance(cb._install_jobs, dict)
@@ -1153,11 +1123,8 @@ class TestInstallJobManagement:
         assert status == 200
         assert "job_id" in body
         job_id = body["job_id"]
-        # Poll the status
-        time.sleep(0.3)
-        s2, _, b2 = _get(f"/__install-status?job={job_id}")
-        assert s2 == 200
-        assert "state" in b2
+        b2 = wait_for_job(_get, f"/__install-status?job={job_id}")
+        assert b2["state"] == "done"  # the suite's pip stand-in always succeeds
 
 
 # ==============================================================================
@@ -1167,10 +1134,6 @@ class TestInstallJobManagement:
 
 class TestDownloadJobManagement:
     """_download_jobs tracking and SSRF-safe URL handling."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_once()
 
     def test_download_jobs_dict_exists(self):
         assert hasattr(cb, "_download_jobs")
@@ -1192,10 +1155,8 @@ class TestDownloadJobManagement:
         assert status == 200
         job_id = body.get("job_id", "")
         if job_id:
-            # Wait for background to process
-            time.sleep(0.5)
-            _, _, job = _get(f"/__download-status?job={job_id}")
-            assert job.get("state") == "error", "localhost download URL must result in error state"
+            job = wait_for_job(_get, f"/__download-status?job={job_id}")
+            assert job["state"] == "error", "localhost download URL must result in error state"
 
 
 # ==============================================================================

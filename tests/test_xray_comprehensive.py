@@ -12,8 +12,6 @@ Run:
 import json
 import os
 import sys
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,31 +21,12 @@ from frontend_source import frontend_source
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
+from conftest import SUITE_PORT  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-TEST_PORT = 18125
+TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
-
-_server = None
-
-
-def _start_test_server():
-    global _server
-    if _server is not None:
-        return
-    from http.server import HTTPServer
-
-    _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
-    t = threading.Thread(target=_server.serve_forever, daemon=True)
-    t.start()
-    for _ in range(50):
-        try:
-            req = urllib.request.Request(f"{TEST_URL}/__health")
-            with urllib.request.urlopen(req, timeout=2) as r:
-                if r.status == 200:
-                    break
-        except Exception:
-            time.sleep(0.1)
 
 
 def _get(path, headers=None, timeout=10):
@@ -388,10 +367,11 @@ class TestRateLimiter:
         assert rl.remaining("x") == 3
 
     def test_window_expiry(self):
-        rl = cb._RateLimiter(max_requests=1, window_sec=0.1)
+        now = [1000.0]
+        rl = cb._RateLimiter(max_requests=1, window_sec=0.1, clock=lambda: now[0])
         assert rl.allow("y") is True
         assert rl.allow("y") is False
-        time.sleep(0.15)
+        now[0] += 0.15
         assert rl.allow("y") is True
 
     def test_global_instance_exists(self):
@@ -405,10 +385,6 @@ class TestRateLimiter:
 
 class TestHTTPEndpoints:
     """Validate all documented HTTP endpoints."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_health_endpoint(self):
         status, _, body = _get("/__health", {"Origin": "http://127.0.0.1:8123"})
@@ -483,10 +459,6 @@ class TestHTTPEndpoints:
 class TestCORSSecurity:
     """Validate CORS is restricted to localhost."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_localhost_allowed(self):
         status, hdrs, _ = _get("/__health", {"Origin": "http://127.0.0.1:8123"})
         acao = hdrs.get("Access-Control-Allow-Origin", "")
@@ -525,10 +497,6 @@ class TestCORSSecurity:
 
 class TestSSEStreaming:
     """Validate the SSE streaming comparison endpoint."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def _stream_post(self, path, body_dict, read_timeout=15):
         import http.client

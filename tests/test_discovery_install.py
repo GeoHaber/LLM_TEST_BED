@@ -18,8 +18,6 @@ import json
 import os
 import sys
 import tempfile
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -27,31 +25,12 @@ import urllib.request
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
+from conftest import SUITE_PORT, wait_for_job  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-TEST_PORT = 18127
+TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
-
-_server = None
-
-
-def _start_test_server():
-    global _server
-    if _server is not None:
-        return
-    from http.server import HTTPServer
-
-    _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
-    t = threading.Thread(target=_server.serve_forever, daemon=True)
-    t.start()
-    for _ in range(50):
-        try:
-            req = urllib.request.Request(f"{TEST_URL}/__health")
-            with urllib.request.urlopen(req, timeout=2) as r:
-                if r.status == 200:
-                    break
-        except Exception:
-            time.sleep(0.1)
 
 
 def _get(path, headers=None, timeout=10):
@@ -392,10 +371,6 @@ class TestSystemInfoCard:
 class TestSystemInfoEndpoint:
     """Test the /__system-info HTTP endpoint."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_system_info_returns_200(self):
         status, _, data = _get("/__system-info")
         assert status == 200
@@ -543,10 +518,6 @@ class TestHFDiscoveryFunction:
 class TestDiscoverEndpoint:
     """Test /__discover-models HTTP endpoint."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_discover_endpoint_returns_200(self):
         status, _, data = _get("/__discover-models?q=llama&sort=downloads&limit=3", timeout=30)
         assert status == 200
@@ -594,10 +565,6 @@ class TestDiscoverEndpoint:
 class TestLlamaInstallEndpoint:
     """Test /__install-llama and /__install-status endpoints."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_install_rejects_non_llama_command(self):
         """Security: only llama-cpp-python pip installs allowed."""
         status, _, data = _post("/__install-llama", {"pip": "pip install evil-package"})
@@ -614,10 +581,9 @@ class TestLlamaInstallEndpoint:
         status, _, data = _post(
             "/__install-llama", {"pip": "pip install llama-cpp-python; rm -rf /"}
         )
-        # This starts with "pip install llama-cpp-python" so it passes the
-        # prefix check — but the backend runs it as a shell command.
-        # The test verifies the endpoint at least responds.
-        assert status == 200  # accepted (prefix matches)
+        # There is no shell (shlex + argv), but a prefix check let pip install
+        # anything appended. Only the exact commands the app offers pass now.
+        assert status == 400
 
     def test_install_status_unknown_job(self):
         status, _, data = _get("/__install-status?job=nonexistent")
@@ -640,10 +606,8 @@ class TestLlamaInstallEndpoint:
             "/__install-llama", {"pip": "pip install llama-cpp-python --dry-run"}
         )
         job_id = data["job_id"]
-        time.sleep(0.5)
-        status2, _, job = _get(f"/__install-status?job={job_id}")
-        assert status2 == 200
-        assert job["state"] in ("starting", "running", "done", "error")
+        job = wait_for_job(_get, f"/__install-status?job={job_id}")
+        assert job["state"] == "done"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -653,10 +617,6 @@ class TestLlamaInstallEndpoint:
 
 class TestDownloadEndpoint:
     """Test /__download-model and /__download-status endpoints."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_download_rejects_empty_model(self):
         status, _, data = _post("/__download-model", {"model": "", "dest": "C:\\AI\\Models"})

@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+import shlex
 import sqlite3
 import sys
 import threading
@@ -1112,15 +1113,16 @@ MAX_INFERENCE_TIMEOUT = 1800  # hard ceiling (30 min for reasoning models)
 class _RateLimiter:
     """Simple per-IP sliding-window rate limiter.  Thread-safe."""
 
-    def __init__(self, max_requests: int = 30, window_sec: float = 60.0):
+    def __init__(self, max_requests: int = 30, window_sec: float = 60.0, clock=time.monotonic):
         self._max = max_requests
         self._window = window_sec
+        self._clock = clock  # monotonic: a wall-clock jump must not reset or extend limits
         self._lock = threading.Lock()
         self._hits: dict[str, list[float]] = {}  # ip → [timestamps]
 
     def allow(self, ip: str) -> bool:
         """Record a request from *ip*; False when it is over the limit for the window."""
-        now = time.time()
+        now = self._clock()
         cutoff = now - self._window
         with self._lock:
             stamps = self._hits.get(ip, [])
@@ -1134,7 +1136,7 @@ class _RateLimiter:
 
     def remaining(self, ip: str) -> int:
         """How many more requests *ip* may make in the current window."""
-        now = time.time()
+        now = self._clock()
         cutoff = now - self._window
         with self._lock:
             stamps = [t for t in self._hits.get(ip, []) if t > cutoff]
@@ -1587,6 +1589,12 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     def _route_post(self) -> None:
         """Parse the JSON body, apply the rate limit, and send a POST to its handler."""
+        # A page on another site can send a text/plain or form POST with no CORS
+        # preflight. Requiring JSON forces the preflight, which _cors_headers refuses.
+        content_type = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if content_type != "application/json":
+            self._send_json(415, {"error": "POST bodies must be application/json"})
+            return
         try:
             content_length = int(self.headers.get("Content-Length", 0))
             body = self.rfile.read(content_length).decode("utf-8")
@@ -1702,12 +1710,11 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         """POST /__install-llama — run pip install in background, stream log."""
         import uuid
 
-        pip_cmd = data.get("pip", "pip install llama-cpp-python").strip()
-        # Security: only allow llama-cpp-python installation
-        if not pip_cmd.startswith("pip install llama-cpp-python"):
+        pip_cmd = str(data.get("pip", "pip install llama-cpp-python")).strip()
+        if _allowed_pip_argv(pip_cmd) is None:
             self._send_json(
                 400,
-                {"ok": False, "error": "Only llama-cpp-python installation allowed"},
+                {"ok": False, "error": "Only llama-cpp-python, installed the way the app offers"},
             )
             return
         job_id = str(uuid.uuid4())[:8]
@@ -2860,6 +2867,43 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
     except Exception as exc:
         _upd(state="error", progress=0, message=str(exc), error=str(exc))
         print(f"[download] {job_id} ERROR: {exc}")  # xray: ignore[PY-004]
+
+
+# Installing a package runs its code: accept exactly what the app offers
+# (recommend_llama_build), plus flags that do not change what gets installed.
+_PIP_FLAGS = {
+    "--dry-run",
+    "--upgrade",
+    "-U",
+    "--force-reinstall",
+    "--no-cache-dir",
+    "--prefer-binary",
+}
+_PIP_PACKAGE = re.compile(r"^llama-cpp-python(==\d+(\.\d+){1,3})?$")
+_PIP_WHEEL_INDEX = re.compile(r"^https://abetlen\.github\.io/llama-cpp-python/whl/[a-z0-9]+/?$")
+
+
+def _allowed_pip_argv(pip_cmd: str) -> list[str] | None:
+    """The argv for an allowed llama-cpp-python install command, or None."""
+    try:
+        parts = shlex.split(pip_cmd)
+    except ValueError:
+        return None
+    if parts[:2] != ["pip", "install"] or len(parts) < 3 or not _PIP_PACKAGE.match(parts[2]):
+        return None
+    rest, i = parts[3:], 0
+    while i < len(rest):
+        if rest[i] in _PIP_FLAGS:
+            i += 1
+        elif (
+            rest[i] == "--extra-index-url"
+            and i + 1 < len(rest)
+            and _PIP_WHEEL_INDEX.match(rest[i + 1])
+        ):
+            i += 2
+        else:
+            return None
+    return parts
 
 
 def _run_install(job_id: str, pip_cmd: str) -> None:

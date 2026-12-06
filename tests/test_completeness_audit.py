@@ -12,8 +12,6 @@ import inspect
 import json
 import os
 import sys
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -23,31 +21,12 @@ from frontend_source import frontend_source
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
+from conftest import SUITE_PORT  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-TEST_PORT = 18126
+TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
-
-_server = None
-
-
-def _start_test_server():
-    global _server
-    if _server is not None:
-        return
-    from http.server import HTTPServer
-
-    _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
-    t = threading.Thread(target=_server.serve_forever, daemon=True)
-    t.start()
-    for _ in range(50):
-        try:
-            req = urllib.request.Request(f"{TEST_URL}/__health")
-            with urllib.request.urlopen(req, timeout=2) as r:
-                if r.status == 200:
-                    break
-        except Exception:
-            time.sleep(0.1)
 
 
 def _get(path, headers=None, timeout=10):
@@ -91,10 +70,6 @@ def _post(path, data, headers=None, timeout=30):
 
 class TestParallelComparison:
     """Validate comparison accepts multiple models (even if paths don't exist)."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_comparison_accepts_empty_model_list(self):
         status, _, body = _post(
@@ -200,10 +175,6 @@ class TestJudgeScoreEdgeCases:
 class TestSSEStreamProtocol:
     """Validate the SSE protocol specifics."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def _stream_post(self, body_dict, read_timeout=15):
         import http.client
 
@@ -269,10 +240,6 @@ class TestSSEStreamProtocol:
 class TestZenaChatEndpoint:
     """Validate chat endpoint input validation."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_chat_rejects_missing_model(self):
         status, _, body = _post(
             "/__chat", {"model_path": "", "messages": [{"role": "user", "content": "hi"}]}
@@ -308,10 +275,6 @@ class TestZenaChatEndpoint:
 class TestDownloadEndpoint:
     """Validate download endpoint input validation."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_download_rejects_empty_model(self):
         status, _, body = _post("/__download-model", {"model": "", "dest": "C:\\AI\\Models"})
         assert status == 400
@@ -343,10 +306,6 @@ class TestDownloadEndpoint:
 
 class TestInstallEndpoint:
     """Validate install endpoint safety."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_install_rejects_arbitrary_commands(self):
         """Only pip install llama-cpp-python should be allowed."""
@@ -386,7 +345,6 @@ class TestDiscoveryDetails:
         assert isinstance(cb._discovery_cache, dict)
 
     def test_discovery_endpoint_params(self):
-        _start_test_server()
         # Sort must be validated
         status, _, body = _get(
             "/__discover-models?q=test&sort=invalid_sort&limit=5",
@@ -558,10 +516,6 @@ class TestServerSecurity:
 class TestHardwareDetectionIntegration:
     """Validate hardware detection integration via HTTP endpoint."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_system_info_has_cpu_brand(self):
         _, _, body = _get("/__system-info", {"Origin": "http://127.0.0.1:8123"})
         assert "cpu_brand" in body
@@ -593,10 +547,6 @@ class TestHardwareDetectionIntegration:
 
 class TestRateLimitingHTTP:
     """Validate rate limiting is enforced on heavy POST endpoints."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_rate_limit_source_enforced_on_comparison(self):
         src = inspect.getsource(cb.ComparatorHandler._route_post)

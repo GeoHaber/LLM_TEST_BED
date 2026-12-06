@@ -45,7 +45,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 import urllib.error
 import urllib.request
 
@@ -57,32 +56,13 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HTML_PATH = os.path.join(REPO_ROOT, "model_comparator.html")
 sys.path.insert(0, REPO_ROOT)
 
+# ── test server ──────────────────────────────────────────────────────────────
+from conftest import SUITE_PORT  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-# ── test server ──────────────────────────────────────────────────────────────
-_PORT = 18130
+_PORT = SUITE_PORT
 _BASE = f"http://127.0.0.1:{_PORT}"
-_server_lock = threading.Lock()
-_server_started = threading.Event()
-
-
-def _launch_server_once() -> None:
-    with _server_lock:
-        if _server_started.is_set():
-            return
-        from http.server import HTTPServer
-
-        srv = HTTPServer(("127.0.0.1", _PORT), cb.ComparatorHandler)
-        t = threading.Thread(target=srv.serve_forever, daemon=True)
-        t.start()
-        for _ in range(60):
-            try:
-                urllib.request.urlopen(f"{_BASE}/__health", timeout=1)  # nosec B310
-                _server_started.set()
-                return
-            except Exception:
-                time.sleep(0.1)
-        raise RuntimeError("Test server never became ready")
 
 
 # ── HTTP helpers ─────────────────────────────────────────────────────────────
@@ -134,9 +114,6 @@ def _html() -> str:
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
-@pytest.fixture(scope="session", autouse=True)
-def server():
-    _launch_server_once()
 
 
 @pytest.fixture(scope="session")
@@ -484,9 +461,11 @@ class TestRateLimiter:
         assert rl.allow("e.f.g.h") is True  # different IP
 
     def test_window_expiry_resets_count(self):
-        rl = cb._RateLimiter(max_requests=1, window_sec=0.05)
+        now = [1000.0]
+        rl = cb._RateLimiter(max_requests=1, window_sec=0.05, clock=lambda: now[0])
         rl.allow("x")
-        time.sleep(0.1)
+        assert rl.allow("x") is False
+        now[0] += 0.1
         assert rl.allow("x") is True
 
     def test_remaining_accurate(self):

@@ -36,7 +36,7 @@ sys.path.insert(0, REPO_ROOT)
 
 import comparator_backend as cb  # noqa: E402
 
-BACKEND_PORT = 18123  # separate port so we don't clash with any running instance
+BACKEND_PORT = 0  # a free port from _start_backend_thread, or 8123 with --live
 BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
 
 
@@ -66,21 +66,18 @@ def _post(path: str, payload: dict, timeout: int = 300) -> dict:
         return json.loads(resp.read())
 
 
-def _wait_backend(retries: int = 20, delay: float = 0.3) -> bool:
-    for _ in range(retries):
-        try:
-            _get("/__health", timeout=2)
-            return True
-        except Exception:
-            time.sleep(delay)
-    return False
-
-
 def _start_backend_thread(model_dirs: list[str]) -> threading.Thread:
-    """Spin up the HTTP server in a daemon thread for this test run."""
-    from http.server import HTTPServer
+    """Serve the backend on a free port for this run.
 
-    server = HTTPServer(("127.0.0.1", BACKEND_PORT), cb.ComparatorHandler)
+    The socket listens once the server is built, so callers can send requests
+    straight away; there is nothing to poll.
+    """
+    global BACKEND_PORT, BACKEND_URL
+    from http.server import ThreadingHTTPServer
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), cb.ComparatorHandler)
+    BACKEND_PORT = server.server_address[1]
+    BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
     # Override model_dirs for this test run
     cb.ComparatorHandler.model_dirs = model_dirs
 
@@ -386,12 +383,14 @@ def main() -> int:
         BACKEND_PORT = 8123
         BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
         print(f"\nUsing live backend at {BACKEND_URL}")
-    else:
-        print(f"\nStarting backend on port {BACKEND_PORT}…")
-        _start_backend_thread(model_dirs)
-        if not _wait_backend():
-            print(f"{FAIL}  Backend did not start within timeout")
+        try:
+            _get("/__health", timeout=5)
+        except Exception as exc:
+            print(f"{FAIL}  No backend at {BACKEND_URL} ({exc}); start it first")
             sys.exit(1)
+    else:
+        print("\nStarting backend on a free port…")
+        _start_backend_thread(model_dirs)
 
     # ── 3. HTTP endpoint tests ───────────────────────────────────────────────
     total_failures += _run_endpoint_tests(model_dirs)
@@ -422,8 +421,6 @@ def _ensure_test_server(dirs: list[str]) -> None:
     if _TEST_SERVER_STARTED.is_set():
         return
     _start_backend_thread(dirs)
-    if not _wait_backend():
-        raise RuntimeError("Integration test server failed to start")
     _TEST_SERVER_STARTED.set()
 
 

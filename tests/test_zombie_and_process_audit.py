@@ -13,40 +13,18 @@ import re
 import socket
 import sys
 import threading
-import time
-import urllib.error
-import urllib.parse
-import urllib.request
 
 from frontend_source import frontend_source
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
+from conftest import SUITE_PORT  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-TEST_PORT = 18130
+TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
-
-_server = None
-
-
-def _start_test_server():
-    global _server
-    if _server is not None:
-        return
-    from http.server import HTTPServer
-
-    _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
-    t = threading.Thread(target=_server.serve_forever, daemon=True)
-    t.start()
-    for _ in range(50):
-        try:
-            req = urllib.request.Request(f"{TEST_URL}/__health")
-            with urllib.request.urlopen(req, timeout=2):
-                break
-        except Exception:
-            time.sleep(0.1)
 
 
 # ─── ThreadingHTTPServer daemon_threads ──────────────────────────────────────
@@ -65,7 +43,6 @@ class TestDaemonThreads:
 
     def test_no_non_daemon_threads_created_by_handler(self):
         """After starting and stopping a test server, all spawned threads are daemon."""
-        _start_test_server()
         non_daemon = [t for t in threading.enumerate() if t.name != "MainThread" and not t.daemon]
         # Only MainThread should be non-daemon
         assert len(non_daemon) == 0, f"Non-daemon threads: {[t.name for t in non_daemon]}"

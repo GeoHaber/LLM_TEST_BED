@@ -13,8 +13,6 @@ Run:
 import json
 import os
 import sys
-import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -25,40 +23,18 @@ from frontend_source import frontend_source
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
+# Test port — unique to avoid clashes
+from conftest import SUITE_PORT  # noqa: E402
+
 import comparator_backend as cb  # noqa: E402
 
-# Test port — unique to avoid clashes
-TEST_PORT = 18124
+TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Helpers
 # ═══════════════════════════════════════════════════════════════════════════════
-
-_server = None
-_server_thread = None
-
-
-def _start_test_server():
-    """Start a test backend server in a daemon thread."""
-    global _server, _server_thread
-    if _server is not None:
-        return
-    from http.server import HTTPServer
-
-    _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
-    _server_thread = threading.Thread(target=_server.serve_forever, daemon=True)
-    _server_thread.start()
-    # Wait for server to be ready
-    for _ in range(30):
-        try:
-            req = urllib.request.Request(f"{TEST_URL}/__health")
-            with urllib.request.urlopen(req, timeout=2) as r:
-                if r.status == 200:
-                    break
-        except Exception:
-            time.sleep(0.1)
 
 
 def _get(path, headers=None, timeout=5):
@@ -151,10 +127,6 @@ class TestTokenCounting:
 
 class TestCORSSecurity:
     """CORS must restrict origins to localhost only."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_cors_allows_localhost(self):
         """Requests from localhost origins must be allowed."""
@@ -381,10 +353,6 @@ class TestURLValidation:
 class TestIntegration:
     """Integration tests to verify fixes work end-to-end."""
 
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
-
     def test_health_endpoint_has_restricted_cors(self):
         """Health endpoint CORS header must not be wildcard."""
         status, headers, body = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
@@ -446,10 +414,11 @@ class TestRateLimiting:
 
     def test_rate_limiter_window_expiry(self):
         """Requests outside the window should be pruned."""
-        rl = cb._RateLimiter(max_requests=1, window_sec=0.1)
+        now = [1000.0]
+        rl = cb._RateLimiter(max_requests=1, window_sec=0.1, clock=lambda: now[0])
         assert rl.allow("10.0.0.6") is True
         assert rl.allow("10.0.0.6") is False
-        time.sleep(0.15)  # wait for window to expire
+        now[0] += 0.15  # past the window
         assert rl.allow("10.0.0.6") is True
 
     def test_global_rate_limiter_instance(self):
@@ -490,10 +459,6 @@ class TestInferenceTimeout:
 
 class TestConfigEndpoint:
     """GET /__config must return server configuration."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def test_config_endpoint_returns_200(self):
         """/__config must return HTTP 200."""
@@ -591,10 +556,6 @@ class TestJudgeBiasRandomization:
 
 class TestSSEStreaming:
     """The /__comparison/stream endpoint must exist and return SSE headers."""
-
-    @classmethod
-    def setup_class(cls):
-        _start_test_server()
 
     def _stream_post(self, path, body_dict, read_timeout=15):
         """POST using http.client to properly handle streaming SSE responses."""
