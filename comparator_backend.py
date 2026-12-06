@@ -56,6 +56,7 @@ from zen_core_libs.llm.native_build import (
     needs_rebuild as _needs_rebuild,
 )
 from zen_core_libs.llm.inprocess_adapter import get_inprocess_adapter
+from zen_core_libs.llm.reply_text import answer_text
 from zen_core_libs.common.system import (
     get_cpu_count,
     get_memory_gb,
@@ -80,6 +81,18 @@ class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
 
     daemon_threads = True
     allow_reuse_address = True  # prevent "Address already in use" on restart
+
+
+NO_ANSWER_LABEL = "[reasoning only, no answer: the thinking budget ran out]"
+
+
+def _response_text(msg: dict, where: str) -> str:
+    """A compared model's reply. Reasoning is not an answer: a model that only
+    reasoned is shown (and judged) as having given none."""
+    text = answer_text(msg, where=where)
+    if not text and (msg.get("reasoning_content") or "").strip():
+        return NO_ANSWER_LABEL
+    return text
 
 
 # ── Application-specific model scanning (enriched schema for API responses) ──
@@ -1487,11 +1500,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
                     elapsed_ms = (time.time() - t0) * 1000
                     msg = out["choices"][0]["message"]
-                    response_text = (msg.get("content") or "").strip()
-                    # Reasoning models (DeepSeek-R1, Qwen3.5, GLM) put chain-of-thought
-                    # in reasoning_content and leave content empty — extract from there.
-                    if not response_text and msg.get("reasoning_content"):
-                        response_text = msg["reasoning_content"].strip()
+                    response_text = _response_text(msg, "compare")
                     completion_tokens = out.get("usage", {}).get("completion_tokens", 0)
                     if not completion_tokens:
                         completion_tokens = max(1, count_tokens(response_text))
@@ -1725,9 +1734,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
                 elapsed_ms = (time.time() - t0) * 1000
                 msg = out["choices"][0]["message"]
-                response_text = (msg.get("content") or "").strip()
-                if not response_text and msg.get("reasoning_content"):
-                    response_text = msg["reasoning_content"].strip()
+                response_text = _response_text(msg, "compare-stream")
                 completion_tokens = out.get("usage", {}).get("completion_tokens", 0)
                 if not completion_tokens:
                     completion_tokens = max(1, count_tokens(response_text))
@@ -1933,7 +1940,8 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                             out = llm.create_chat_completion(**create_kwargs)
 
                         _jmsg = out["choices"][0]["message"]  # type: ignore[index]
-                        raw = (_jmsg.get("content") or _jmsg.get("reasoning_content") or "").strip()
+                        # content only: the score parser would read numbers out of a judge's reasoning
+                        raw = answer_text(_jmsg, where=f"judge {judge_name}")
                         if not raw:
                             print(f"[judge] WARN empty response from {judge_name} for {r['model']}", flush=True)  # xray: ignore[PY-004]
                         else:
@@ -2003,6 +2011,8 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     max_tokens=max_tokens,
                     temperature=temperature,
                 )
+                if not reply:  # the adapter returns "" for an empty or reasoning-only reply
+                    reply = "[no answer from the model: empty, or reasoning only (thinking budget ran out)]"
             else:
                 # Fallback: direct llama_cpp if zen_core_libs unavailable
                 import llama_cpp
@@ -2023,7 +2033,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         full_messages, max_tokens=max_tokens, temperature=temperature, stream=False,
                     )
                 _cmsg = out["choices"][0]["message"]
-                reply = (_cmsg.get("content") or _cmsg.get("reasoning_content") or "").strip()
+                reply = _response_text(_cmsg, "chat")
             self._send_json(200, {"response": reply})
         except Exception as e:
             self._send_json(500, {"error": str(e)})
