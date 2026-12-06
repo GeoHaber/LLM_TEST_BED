@@ -9,18 +9,23 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        # Mirror the local layout: zen_core_libs is a sibling checkout (../zen_core_libs).
+        working-directory: LLM_TestBed
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: LLM_TestBed
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          # zen_core_libs requires >=3.14; the local .venv is 3.14 too.
+          python-version: "3.14"
 
-      - name: Install dependencies
-        run: |
-          pip install -r requirements.txt
-          pip install ruff bandit pyright pytest
+      - name: Install lint tools
+        run: pip install ruff==0.15.6 bandit==1.9.4
 
       - name: Ruff lint
         run: ruff check .
@@ -31,10 +36,20 @@ jobs:
       - name: Bandit security
         run: bandit -r comparator_backend.py -ll -x __pycache__
 
+      # zen_core_libs is private: the repo secret ZEN_CORE_LIB_TOKEN must hold a
+      # read-only token for GeoHaber/ZEN_CORE_LIB.
+      - uses: actions/checkout@v4
+        with:
+          repository: GeoHaber/ZEN_CORE_LIB
+          token: ${{ secrets.ZEN_CORE_LIB_TOKEN }}
+          path: zen_core_libs
+
+      - name: Install dependencies
+        # Test deps only: the suite never loads llama-cpp-python (a native build).
+        run: pip install ../zen_core_libs psutil==7.2.1 huggingface_hub==0.36.0 pytest==9.0.2 pyright==1.1.410
+
       - name: Pyright type check
         run: pyright comparator_backend.py
 
       - name: Pytest
-        run: pytest tests/ -v --tb=short
-        env:
-          PYTEST_BACKEND_SKIP_LLM: "1"
+        run: pytest tests/ -q --tb=short -p no:cacheprovider

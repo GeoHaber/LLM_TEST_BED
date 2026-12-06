@@ -23,7 +23,6 @@ import sqlite3
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 # ── zen_core_libs — single source of truth for judges & gateway ──────────────
 from zen_core_libs.eval.judge import (  # noqa: F401 — re-exported for backward compat
@@ -46,9 +45,7 @@ from zen_core_libs.llm.gateway import (  # noqa: F401 — re-exported for backwa
 #  Database Layer
 # ═══════════════════════════════════════════════════════════════════════════════
 
-_DB_PATH = os.environ.get(
-    "ZENEVAL_DB", str(Path(__file__).resolve().parent / "zeneval.db")
-)
+_DB_PATH = os.environ.get("ZENEVAL_DB", str(Path(__file__).resolve().parent / "zeneval.db"))
 _db_lock = threading.Lock()
 
 
@@ -158,6 +155,7 @@ CREATE TABLE IF NOT EXISTS gateway_log (
 
 # ── Conversation persistence helpers ─────────────────────────────────────────
 
+
 def save_conversation(ctx: ConversationContext) -> str:
     """Persist a conversation and its turns to SQLite. Returns conversation_id."""
     with _db_lock:
@@ -171,8 +169,7 @@ def save_conversation(ctx: ConversationContext) -> str:
                 conn.execute(
                     "INSERT INTO conversation_turns (conv_id, turn_num, role, content, metadata) "
                     "VALUES (?, ?, ?, ?, ?)",
-                    (ctx.conversation_id, t.turn_num, t.role, t.content,
-                     json.dumps(t.metadata)),
+                    (ctx.conversation_id, t.turn_num, t.role, t.content, json.dumps(t.metadata)),
                 )
             conn.commit()
         finally:
@@ -202,7 +199,8 @@ def load_conversation(conv_id: str) -> ConversationContext | None:
             ).fetchall()
             turns = [
                 TurnData(
-                    role=r["role"], content=r["content"],
+                    role=r["role"],
+                    content=r["content"],
                     turn_num=r["turn_num"],
                     metadata=_safe_json_loads(r["metadata"] or "{}"),
                 )
@@ -288,9 +286,13 @@ def get_alignment_stats(judge_name: str) -> dict:
 
     if not rows:
         return {
-            "judge_name": judge_name, "total_feedback": 0,
-            "aligned_count": 0, "alignment_rate": 0.0,
-            "avg_bias": 0.0, "calibration_offset": 0.0, "correlation": 0.0,
+            "judge_name": judge_name,
+            "total_feedback": 0,
+            "aligned_count": 0,
+            "alignment_rate": 0.0,
+            "avg_bias": 0.0,
+            "calibration_offset": 0.0,
+            "correlation": 0.0,
         }
 
     pairs = [(r["auto_score"], r["human_score"]) for r in rows]
@@ -323,9 +325,7 @@ def get_alignment_stats(judge_name: str) -> dict:
     }
 
 
-def calibrate_score(
-    judge_name: str, raw_score: float, scale: float = 10.0
-) -> float:
+def calibrate_score(judge_name: str, raw_score: float, scale: float = 10.0) -> float:
     """Apply learned calibration offset from human feedback.
 
     Adjusts the raw judge score using the average bias between
@@ -345,9 +345,7 @@ def calibrate_score(
     return round(max(0.0, min(calibrated, scale)), 2)
 
 
-def get_feedback_history(
-    judge_name: str | None = None, limit: int = 50
-) -> list[dict]:
+def get_feedback_history(judge_name: str | None = None, limit: int = 50) -> list[dict]:
     """Retrieve recent feedback entries."""
     with _db_lock:
         conn = _get_db()
@@ -376,6 +374,7 @@ def get_feedback_history(
 @dataclass
 class Prompt:
     """A versioned prompt template."""
+
     name: str
     version: int
     template: str
@@ -415,9 +414,13 @@ def register_prompt(
             conn.commit()
 
             return Prompt(
-                name=name, version=next_ver, template=template,
-                system_prompt=system_prompt, temperature=temperature,
-                max_tokens=max_tokens, commit_msg=commit_msg,
+                name=name,
+                version=next_ver,
+                template=template,
+                system_prompt=system_prompt,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                commit_msg=commit_msg,
             )
         finally:
             conn.close()
@@ -466,10 +469,14 @@ def load_prompt(
             if not row:
                 return None
             return Prompt(
-                name=row["name"], version=row["version"],
-                template=row["template"], system_prompt=row["system_prompt"],
-                temperature=row["temperature"], max_tokens=row["max_tokens"],
-                commit_msg=row["commit_msg"], created_at=row["created_at"],
+                name=row["name"],
+                version=row["version"],
+                template=row["template"],
+                system_prompt=row["system_prompt"],
+                temperature=row["temperature"],
+                max_tokens=row["max_tokens"],
+                commit_msg=row["commit_msg"],
+                created_at=row["created_at"],
             )
         finally:
             conn.close()
@@ -491,8 +498,7 @@ def set_alias(name: str, alias: str, version: int) -> bool:
             if not row:
                 return False
             conn.execute(
-                "INSERT OR REPLACE INTO prompt_aliases (name, alias, version) "
-                "VALUES (?, ?, ?)",
+                "INSERT OR REPLACE INTO prompt_aliases (name, alias, version) VALUES (?, ?, ?)",
                 (name, alias, version),
             )
             conn.commit()
@@ -572,4 +578,3 @@ _gateway = LocalModelGateway()
 def get_gateway() -> LocalModelGateway:
     """Get the module-level gateway instance."""
     return _gateway
-

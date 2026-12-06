@@ -10,22 +10,16 @@ Tests organized in two tiers:
      - Validation split to prevent overfitting
      - Training data export (SFT + DPO pairs)
 """
+
 import json
-import os
-import sys
-import threading
 import time
 import zipfile
 from io import BytesIO
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO_ROOT)
-
 import skill_optimizer as so
-
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -59,6 +53,7 @@ def _make_optimizer():
 
 # ── JSON extraction ──────────────────────────────────────────────────────────
 
+
 class TestExtractJson:
     def test_direct_json(self):
         assert so._extract_json('{"a": 1}') == {"a": 1}
@@ -72,7 +67,7 @@ class TestExtractJson:
         assert so._extract_json(text) == {"x": 42}
 
     def test_json_array(self):
-        assert so._extract_json('[1, 2, 3]') == [1, 2, 3]
+        assert so._extract_json("[1, 2, 3]") == [1, 2, 3]
 
     def test_empty_input(self):
         assert so._extract_json("", "default") == "default"
@@ -88,6 +83,7 @@ class TestExtractJson:
 
 
 # ── Frontmatter parsing ─────────────────────────────────────────────────────
+
 
 class TestParseFrontmatter:
     def test_basic(self):
@@ -108,6 +104,7 @@ class TestParseFrontmatter:
 
 
 # ── Session management ───────────────────────────────────────────────────────
+
 
 class TestSessions:
     def setup_method(self):
@@ -159,6 +156,7 @@ class TestSessions:
 
 # ── Upload / zip extraction ──────────────────────────────────────────────────
 
+
 class TestExtractUpload:
     def test_valid_zip(self):
         zb = _make_zip({"SKILL.md": SAMPLE_SKILL, "helpers.py": "print('hi')"})
@@ -187,17 +185,20 @@ class TestExtractUpload:
         assert "data.exe" not in files
 
     def test_ignores_macosx_and_ds_store(self):
-        zb = _make_zip({
-            "SKILL.md": SAMPLE_SKILL,
-            "__MACOSX/._SKILL.md": "junk",
-            ".DS_Store": "junk",
-        })
+        zb = _make_zip(
+            {
+                "SKILL.md": SAMPLE_SKILL,
+                "__MACOSX/._SKILL.md": "junk",
+                ".DS_Store": "junk",
+            }
+        )
         files, names = so.extract_upload(zb)
         assert "SKILL.md" in files
         assert len(files) == 1
 
 
 # ── Path safety ──────────────────────────────────────────────────────────────
+
 
 class TestPathSafety:
     def test_safe_path(self):
@@ -221,6 +222,7 @@ class TestPathSafety:
 
 
 # ── Example skills ───────────────────────────────────────────────────────────
+
 
 class TestExampleSkills:
     def test_list_examples(self):
@@ -251,15 +253,18 @@ class TestExampleSkills:
 #  EXISTING UNIT TESTS — SkillOptimizer (mocked LLM)
 # ══════════════════════════════════════════════════════════════════════════════
 
+
 class TestSkillOptimizerMocked:
     """Tests with mocked _chat to avoid needing a real GGUF model."""
 
     def test_analyze_skill_returns_structure(self):
         opt = _make_optimizer()
-        result_json = json.dumps({
-            "scenarios": [{"id": 1, "name": "test", "input": "hello"}],
-            "evals": [{"id": 1, "name": "greets", "question": "Does it greet?"}],
-        })
+        result_json = json.dumps(
+            {
+                "scenarios": [{"id": 1, "name": "test", "input": "hello"}],
+                "evals": [{"id": 1, "name": "greets", "question": "Does it greet?"}],
+            }
+        )
         with patch.object(opt, "_chat", return_value=result_json):
             result = opt.analyze_skill({"SKILL.md": SAMPLE_SKILL})
         assert len(result["scenarios"]) == 1
@@ -278,6 +283,7 @@ class TestSkillOptimizerMocked:
         evals = [{"id": 1, "name": "greets", "question": "Does it greet?"}]
 
         call_count = [0]
+
         def mock_chat(system, user):
             call_count[0] += 1
             if call_count[0] % 2 == 1:
@@ -296,6 +302,7 @@ class TestSkillOptimizerMocked:
         evals = [{"id": 1, "name": "greets"}]
 
         call_count = [0]
+
         def mock_chat(system, user):
             call_count[0] += 1
             if call_count[0] % 2 == 1:
@@ -320,34 +327,47 @@ class TestSkillOptimizerMocked:
         evals = [{"id": 1, "name": "greets"}, {"id": 2, "name": "polite"}]
 
         score_round = [0]
+
         def mock_chat(system, user):
             if "Execute this skill" in user:
                 return "Hello! How can I help you today?"
             if "Evaluate this output" in user:
                 score_round[0] += 1
                 if score_round[0] == 1:
-                    return json.dumps({"results": [
-                        {"eval_id": 1, "passed": True, "reason": "OK"},
-                        {"eval_id": 2, "passed": False, "reason": "Not polite"},
-                    ]})
+                    return json.dumps(
+                        {
+                            "results": [
+                                {"eval_id": 1, "passed": True, "reason": "OK"},
+                                {"eval_id": 2, "passed": False, "reason": "Not polite"},
+                            ]
+                        }
+                    )
                 else:
-                    return json.dumps({"results": [
-                        {"eval_id": 1, "passed": True, "reason": "OK"},
-                        {"eval_id": 2, "passed": True, "reason": "Now polite"},
-                    ]})
+                    return json.dumps(
+                        {
+                            "results": [
+                                {"eval_id": 1, "passed": True, "reason": "OK"},
+                                {"eval_id": 2, "passed": True, "reason": "Now polite"},
+                            ]
+                        }
+                    )
             if "Diagnose" in user:
-                return json.dumps({
-                    "diagnosis": "Missing polite greeting",
-                    "mutation_strategy": "add_constraint",
-                    "target_section": "instructions",
-                    "suggested_change": "add polite greeting requirement",
-                })
+                return json.dumps(
+                    {
+                        "diagnosis": "Missing polite greeting",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "instructions",
+                        "suggested_change": "add polite greeting requirement",
+                    }
+                )
             if "Apply this fix" in user:
-                return json.dumps({
-                    "description": "Added politeness requirement",
-                    "reasoning": "Ensures polite tone",
-                    "new_skill_content": SAMPLE_SKILL + "\nAlways be polite.",
-                })
+                return json.dumps(
+                    {
+                        "description": "Added politeness requirement",
+                        "reasoning": "Ensures polite tone",
+                        "new_skill_content": SAMPLE_SKILL + "\nAlways be polite.",
+                    }
+                )
             return "{}"
 
         events = []
@@ -374,10 +394,18 @@ class TestSkillOptimizerMocked:
             if "Evaluate" in user:
                 return json.dumps({"results": [{"eval_id": 1, "passed": False, "reason": "Nope"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "X", "suggested_change": "Y"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "X",
+                        "suggested_change": "Y",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "same", "reasoning": "", "new_skill_content": SAMPLE_SKILL})
+                return json.dumps(
+                    {"description": "same", "reasoning": "", "new_skill_content": SAMPLE_SKILL}
+                )
             return "{}"
 
         events = []
@@ -389,11 +417,17 @@ class TestSkillOptimizerMocked:
                 max_rounds=2,
                 callback=lambda e: events.append(e),
             )
-        discard_events = [e for e in events if e.get("type") == "experiment_result" and e["data"].get("status") == "discarded"]
+        discard_events = [
+            e
+            for e in events
+            if e.get("type") == "experiment_result" and e["data"].get("status") == "discarded"
+        ]
         assert len(discard_events) >= 1
+        assert result["final_score"] == result["baseline_score"]
 
 
 # ── Optimizer factory ────────────────────────────────────────────────────────
+
 
 class TestFactory:
     def test_creates_local_without_gemini(self):
@@ -408,6 +442,7 @@ class TestFactory:
 
 
 # ── Strategy stats ───────────────────────────────────────────────────────────
+
 
 class TestStrategyStats:
     def test_counts(self):
@@ -428,11 +463,13 @@ class TestStrategyStats:
 
 # ── Backend route integration (light) ────────────────────────────────────────
 
+
 class TestBackendRoutes:
     """Verify routes are registered correctly in comparator_backend."""
 
     def test_skill_lab_routes_exist(self):
         import comparator_backend as cb
+
         handler_cls = cb.ComparatorHandler
         assert hasattr(handler_cls, "_handle_skill_lab_examples")
         assert hasattr(handler_cls, "_handle_skill_lab_upload")
@@ -456,14 +493,13 @@ class TestBackendRoutes:
 class TestOPROScoreHistory:
     """OPRO insight: Show the Mutator/Analyst prior (prompt_version, score) pairs
     so the LLM can learn from the optimization trajectory — not just the current failure.
-    
+
     Reference: "Large Language Models as Optimizers" (ICLR 2024)
     """
 
     def test_optimize_returns_score_history(self):
         """optimize() result must contain score_history list."""
         opt = _make_optimizer()
-        scores = iter([50.0, 75.0])
 
         def mock_chat(system, user):
             if "Execute" in user:
@@ -471,11 +507,22 @@ class TestOPROScoreHistory:
             if "Evaluate" in user:
                 return json.dumps({"results": [{"eval_id": 1, "passed": True, "reason": "OK"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "X", "mutation_strategy": "add_constraint",
-                                   "target_section": "Y", "suggested_change": "Z"})
+                return json.dumps(
+                    {
+                        "diagnosis": "X",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "Y",
+                        "suggested_change": "Z",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "fix", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nv2"})
+                return json.dumps(
+                    {
+                        "description": "fix",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nv2",
+                    }
+                )
             return "{}"
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
@@ -503,11 +550,22 @@ class TestOPROScoreHistory:
                 passed = score_round[0] > 1  # fail baseline, pass after
                 return json.dumps({"results": [{"eval_id": 1, "passed": passed, "reason": "r"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nfixed"})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nfixed",
+                    }
+                )
             return "{}"
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
@@ -530,12 +588,14 @@ class TestOPROScoreHistory:
         analyst_prompts = []
 
         original_ask_json = opt._ask_json
+
         def spy_ask_json(system, user, fallback=None):
             if "ANALYST" in system or "diagnose" in system.lower() or "Diagnose" in user:
                 analyst_prompts.append(user)
             return original_ask_json(system, user, fallback)
 
         score_round = [0]
+
         def mock_chat(system, user):
             if "Execute" in user:
                 return "out"
@@ -543,11 +603,22 @@ class TestOPROScoreHistory:
                 score_round[0] += 1
                 return json.dumps({"results": [{"eval_id": 1, "passed": False, "reason": "nope"}]})
             if "diagnose" in system.lower() or "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user or "edit" in system.lower():
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nv2"})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nv2",
+                    }
+                )
             return "{}"
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
@@ -562,15 +633,18 @@ class TestOPROScoreHistory:
         if len(analyst_prompts) >= 2:
             second_prompt = analyst_prompts[1]
             # Should mention prior score or "history" or "previous"
-            assert any(kw in second_prompt.lower() for kw in
-                       ["score", "history", "previous", "round 1", "prior", "trajectory"]), \
+            assert any(
+                kw in second_prompt.lower()
+                for kw in ["score", "history", "previous", "round 1", "prior", "trajectory"]
+            ), (
                 f"Analyst prompt in round 2 should contain score history context, got: {second_prompt[:200]}"
+            )
 
 
 class TestDPOTrainingDataCollection:
     """Every keep/revert decision is a DPO preference pair.
     optimization runs should generate training data for model fine-tuning.
-    
+
     Reference: DSPy BootstrapFinetune, GEPA Pareto pairs
     """
 
@@ -587,11 +661,22 @@ class TestDPOTrainingDataCollection:
                 passed = score_round[0] > 1
                 return json.dumps({"results": [{"eval_id": 1, "passed": passed, "reason": "r"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nimproved"})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nimproved",
+                    }
+                )
             return "{}"
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
@@ -618,11 +703,22 @@ class TestDPOTrainingDataCollection:
                 passed = score_round[0] > 1
                 return json.dumps({"results": [{"eval_id": 1, "passed": passed, "reason": "r"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nimproved"})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nimproved",
+                    }
+                )
             return "{}"
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
@@ -652,11 +748,22 @@ class TestDPOTrainingDataCollection:
                 passed = score_round[0] > 1
                 return json.dumps({"results": [{"eval_id": 1, "passed": passed, "reason": "r"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nimproved"})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nimproved",
+                    }
+                )
             return "{}"
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
@@ -670,14 +777,15 @@ class TestDPOTrainingDataCollection:
         kept_pairs = [p for p in result.get("dpo_pairs", []) if p.get("margin", 0) > 0]
         # If there was a kept mutation, there should be a positive-margin DPO pair
         kept_mutations = [m for m in result.get("mutation_log", []) if m.get("kept")]
-        assert len(kept_pairs) >= len(kept_mutations), \
+        assert len(kept_pairs) >= len(kept_mutations), (
             "Each kept mutation should produce at least one DPO pair"
+        )
 
 
 class TestFullTrajectoryCapture:
     """GEPA insight: Give the Analyst full execution traces
     (input -> output -> per-criterion scores), not just pass/fail.
-    
+
     Reference: GEPA (ICLR 2026 Oral) - "trajectory reflection"
     """
 
@@ -715,10 +823,14 @@ class TestFullTrajectoryCapture:
             call_count[0] += 1
             if call_count[0] % 2 == 1:
                 return "Model output here."
-            return json.dumps({"results": [
-                {"eval_id": 1, "passed": True, "reason": "Good"},
-                {"eval_id": 2, "passed": False, "reason": "Missing structure"},
-            ]})
+            return json.dumps(
+                {
+                    "results": [
+                        {"eval_id": 1, "passed": True, "reason": "Good"},
+                        {"eval_id": 2, "passed": False, "reason": "Missing structure"},
+                    ]
+                }
+            )
 
         with patch.object(opt, "_chat", side_effect=mock_chat):
             result = opt._score_skill(
@@ -734,7 +846,7 @@ class TestFullTrajectoryCapture:
 class TestConvergenceDetection:
     """OPRO/GEPA insight: Stop when score plateaus for N rounds.
     Saves tokens on local models where each round is expensive.
-    
+
     Reference: OPRO uses score plateau; GEPA uses Pareto front stability
     """
 
@@ -749,11 +861,22 @@ class TestConvergenceDetection:
                 # Always fail — score never improves
                 return json.dumps({"results": [{"eval_id": 1, "passed": False, "reason": "bad"}]})
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + "\nv" + str(time.time())})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + "\nv" + str(time.time()),
+                    }
+                )
             return "{}"
 
         events = []
@@ -768,8 +891,10 @@ class TestConvergenceDetection:
             )
         # Should have stopped before all 10 rounds
         experiment_events = [e for e in events if e.get("type") == "experiment_result"]
-        assert len(experiment_events) <= 5, \
+        assert len(experiment_events) <= 5, (
             f"With patience=3 and no improvement, should stop early, but ran {len(experiment_events)} rounds"
+        )
+        assert result["final_score"] == result["baseline_score"]
 
     def test_patience_resets_on_improvement(self):
         """Patience counter should reset when score improves."""
@@ -787,24 +912,43 @@ class TestConvergenceDetection:
                 # baseline: 1/3=33%, round3 improvement: 2/3=66%, rest: 2/3=66%
                 if round_counter[0] == 3:
                     # Round 3 improvement: 2 of 3 pass
-                    return json.dumps({"results": [
-                        {"eval_id": 1, "passed": True, "reason": "r"},
-                        {"eval_id": 2, "passed": True, "reason": "r"},
-                        {"eval_id": 3, "passed": False, "reason": "r"},
-                    ]})
+                    return json.dumps(
+                        {
+                            "results": [
+                                {"eval_id": 1, "passed": True, "reason": "r"},
+                                {"eval_id": 2, "passed": True, "reason": "r"},
+                                {"eval_id": 3, "passed": False, "reason": "r"},
+                            ]
+                        }
+                    )
                 else:
                     # All other rounds: 1 of 3 pass
-                    return json.dumps({"results": [
-                        {"eval_id": 1, "passed": True, "reason": "r"},
-                        {"eval_id": 2, "passed": False, "reason": "r"},
-                        {"eval_id": 3, "passed": False, "reason": "r"},
-                    ]})
+                    return json.dumps(
+                        {
+                            "results": [
+                                {"eval_id": 1, "passed": True, "reason": "r"},
+                                {"eval_id": 2, "passed": False, "reason": "r"},
+                                {"eval_id": 3, "passed": False, "reason": "r"},
+                            ]
+                        }
+                    )
             if "Diagnose" in user:
-                return json.dumps({"diagnosis": "D", "mutation_strategy": "add_constraint",
-                                   "target_section": "T", "suggested_change": "S"})
+                return json.dumps(
+                    {
+                        "diagnosis": "D",
+                        "mutation_strategy": "add_constraint",
+                        "target_section": "T",
+                        "suggested_change": "S",
+                    }
+                )
             if "Apply" in user:
-                return json.dumps({"description": "d", "reasoning": "r",
-                                   "new_skill_content": SAMPLE_SKILL + f"\nv{round_counter[0]}"})
+                return json.dumps(
+                    {
+                        "description": "d",
+                        "reasoning": "r",
+                        "new_skill_content": SAMPLE_SKILL + f"\nv{round_counter[0]}",
+                    }
+                )
             return "{}"
 
         events = []
@@ -820,13 +964,14 @@ class TestConvergenceDetection:
         # Should have run more than 3 rounds because patience reset at round 3
         experiment_events = [e for e in events if e.get("type") == "experiment_result"]
         assert len(experiment_events) >= 3
+        assert result["final_score"] > result["baseline_score"]
 
 
 class TestSFTDataCollection:
     """Successful skill executions generate SFT training data.
     Every (instruction, input, output) triple where the output passed
     all evals is a usable training example.
-    
+
     Reference: DSPy BootstrapFewShot traces; GEPA trajectory data
     """
 
@@ -880,14 +1025,15 @@ class TestSFTDataCollection:
 class TestTrainingDataExport:
     """The session should support exporting collected training data
     as JSONL files ready for fine-tuning pipelines.
-    
+
     Reference: DSPy BootstrapFinetune, BetterTogether meta-optimizer
     """
 
     def test_export_training_data_function_exists(self):
         """Module should have export_training_data(session_id) -> dict."""
-        assert hasattr(so, "export_training_data"), \
+        assert hasattr(so, "export_training_data"), (
             "skill_optimizer should have export_training_data() function"
+        )
 
     def test_export_returns_dpo_and_sft(self):
         """export_training_data should return {dpo_jsonl: str, sft_jsonl: str}."""

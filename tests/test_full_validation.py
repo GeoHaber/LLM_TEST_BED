@@ -71,6 +71,7 @@ def _launch_server_once() -> None:
         if _server_started.is_set():
             return
         from http.server import HTTPServer
+
         srv = HTTPServer(("127.0.0.1", _PORT), cb.ComparatorHandler)
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
@@ -102,8 +103,10 @@ def _get(path: str, headers: dict | None = None, timeout: int = 10):
 def _post(path: str, payload: dict, timeout: int = 30):
     body = json.dumps(payload).encode()
     req = urllib.request.Request(
-        _BASE + path, data=body,
-        headers={"Content-Type": "application/json"}, method="POST",
+        _BASE + path,
+        data=body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310
@@ -144,6 +147,7 @@ def html_src():
 # =============================================================================
 # A. Spec Compliance — Every Stated Feature Is Present
 # =============================================================================
+
 
 class TestSpecCompliance:
     """Verify every README / HOW_TO_USE feature exists in the implementation."""
@@ -199,8 +203,9 @@ class TestSpecCompliance:
         try:
             with urllib.request.urlopen(req, timeout=10) as r:  # nosec B310
                 # Should be SSE content-type
-                assert "text/event-stream" in r.headers.get("Content-Type", ""), \
+                assert "text/event-stream" in r.headers.get("Content-Type", ""), (
                     "SSE endpoint must return text/event-stream content type"
+                )
         except Exception as e:
             pytest.fail(f"SSE endpoint failed: {e}")
 
@@ -236,6 +241,7 @@ class TestSpecCompliance:
 # B. Security — OWASP Top 10 Surfaces
 # =============================================================================
 
+
 class TestSecuritySurfaces:
     """OWASP Top 10 relevant attack surfaces."""
 
@@ -245,8 +251,9 @@ class TestSecuritySurfaces:
 
     def test_ssrf_private_rfc1918_blocked(self):
         for ip in ["10.0.0.1", "172.16.0.1", "192.168.1.1"]:
-            assert cb.validate_download_url(f"https://{ip}/model.gguf") is False, \
+            assert cb.validate_download_url(f"https://{ip}/model.gguf") is False, (
                 f"Private IP {ip} must be blocked"
+            )
 
     def test_ssrf_loopback_blocked(self):
         for host in ["localhost", "127.0.0.1", "0.0.0.0"]:
@@ -340,22 +347,27 @@ class TestSecuritySurfaces:
         # We can only verify this by checking the source code pattern since
         # actually exploiting it would require a real model file at an external path.
         import inspect
+
         src = inspect.getsource(cb.ComparatorHandler._handle_comparison)
         # After fix: must reference safe_models for judge, not local_models
-        assert "safe_models" in src, \
+        assert "safe_models" in src, (
             "SECURITY FIX: _handle_comparison must use safe_models for judge resolution, not local_models"
+        )
 
     def test_stream_judge_rejects_path_outside_model_dirs(self):
         """The fixed stream handler uses safe_models for judge lookup."""
         import inspect
+
         src = inspect.getsource(cb.ComparatorHandler._handle_stream_comparison)
-        assert "safe_models" in src, \
+        assert "safe_models" in src, (
             "SECURITY FIX: _handle_stream_comparison must use safe_models for judge, not local_models"
+        )
 
 
 # =============================================================================
 # C. Judge Score Extraction — Exhaustive Edge Cases
 # =============================================================================
+
 
 class TestJudgeScoreExtraction:
     """extract_judge_scores must handle all real-world LLM output patterns."""
@@ -364,8 +376,9 @@ class TestJudgeScoreExtraction:
         result = cb.extract_judge_scores(text)
         assert isinstance(result, dict), f"Must return dict for: {text!r}"
         assert "overall" in result, f"Must have 'overall' key for: {text!r}"
-        assert isinstance(result["overall"], (int, float)), \
+        assert isinstance(result["overall"], (int, float)), (
             f"overall must be numeric, got {type(result['overall'])}"
+        )
         return result
 
     def test_clean_json(self):
@@ -373,11 +386,11 @@ class TestJudgeScoreExtraction:
         assert r["overall"] == 8.0
 
     def test_json_in_markdown_fence(self):
-        r = self._run("```json\n{\"overall\": 7}\n```")
+        r = self._run('```json\n{"overall": 7}\n```')
         assert r["overall"] == 7.0
 
     def test_json_in_fence_no_language(self):
-        r = self._run("```\n{\"overall\": 5}\n```")
+        r = self._run('```\n{"overall": 5}\n```')
         assert r["overall"] == 5.0
 
     def test_nested_json_evaluation_key(self):
@@ -457,6 +470,7 @@ class TestJudgeScoreExtraction:
 # D. Rate Limiter Correctness
 # =============================================================================
 
+
 class TestRateLimiter:
     def test_exact_limit_boundary(self):
         rl = cb._RateLimiter(max_requests=5, window_sec=60)
@@ -511,12 +525,14 @@ class TestRateLimiter:
 # E. Model Scanning Correctness
 # =============================================================================
 
+
 class TestModelScanning:
     def setup_method(self):
         self.tmpdir = tempfile.mkdtemp()
 
     def teardown_method(self):
         import shutil
+
         shutil.rmtree(self.tmpdir, ignore_errors=True)
 
     def _make_gguf(self, name: str, size_mb: int = 100) -> str:
@@ -565,6 +581,7 @@ class TestModelScanning:
             assert len(models) == 1
         finally:
             import shutil
+
             shutil.rmtree(dir2, ignore_errors=True)
 
     def test_sorted_alphabetically(self):
@@ -601,8 +618,8 @@ class TestModelScanning:
 # F. HTTP API Surface — Every Documented Endpoint
 # =============================================================================
 
-class TestHTTPAPI:
 
+class TestHTTPAPI:
     def test_health_returns_ok_true(self):
         s, _, b = _get("/__health")
         assert s == 200 and b.get("ok") is True
@@ -613,15 +630,32 @@ class TestHTTPAPI:
 
     def test_system_info_all_keys(self):
         _, _, b = _get("/__system-info")
-        for key in ("cpu_brand", "cpu_count", "cpu_name", "cpu_avx2", "cpu_avx512",
-                    "memory_gb", "gpus", "has_llama_cpp", "llama_cpp_version",
-                    "recommended_build", "model_count", "models", "timestamp"):
+        for key in (
+            "cpu_brand",
+            "cpu_count",
+            "cpu_name",
+            "cpu_avx2",
+            "cpu_avx512",
+            "memory_gb",
+            "gpus",
+            "has_llama_cpp",
+            "llama_cpp_version",
+            "recommended_build",
+            "model_count",
+            "models",
+            "timestamp",
+        ):
             assert key in b, f"/__system-info missing key: {key}"
 
     def test_config_all_keys(self):
         _, _, b = _get("/__config")
-        for key in ("default_inference_timeout", "max_inference_timeout",
-                    "max_prompt_tokens", "rate_limit", "vk_devices"):
+        for key in (
+            "default_inference_timeout",
+            "max_inference_timeout",
+            "max_prompt_tokens",
+            "rate_limit",
+            "vk_devices",
+        ):
             assert key in b, f"/__config missing key: {key}"
 
     def test_config_rate_limit_structure(self):
@@ -679,16 +713,16 @@ class TestHTTPAPI:
         assert status == 400
 
     def test_comparison_empty_models_returns_empty(self):
-        s, _, b = _post("/__comparison/mixed", {
-            "prompt": "test", "local_models": [], "online_models": []
-        })
+        s, _, b = _post(
+            "/__comparison/mixed", {"prompt": "test", "local_models": [], "online_models": []}
+        )
         assert s == 200
         assert b.get("responses") == []
 
     def test_comparison_has_required_response_fields(self):
-        _, _, b = _post("/__comparison/mixed", {
-            "prompt": "test", "local_models": [], "online_models": []
-        })
+        _, _, b = _post(
+            "/__comparison/mixed", {"prompt": "test", "local_models": [], "online_models": []}
+        )
         assert "prompt" in b
         assert "responses" in b
         assert "timestamp" in b
@@ -710,10 +744,13 @@ class TestHTTPAPI:
         assert s == 400
 
     def test_chat_nonexistent_model_returns_400(self):
-        s, _, b = _post("/__chat", {
-            "model_path": "/nonexistent/model.gguf",
-            "messages": [{"role": "user", "content": "hi"}]
-        })
+        s, _, b = _post(
+            "/__chat",
+            {
+                "model_path": "/nonexistent/model.gguf",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
         assert s == 400
 
     def test_rate_limit_returns_429(self):
@@ -742,8 +779,8 @@ class TestHTTPAPI:
 # G. CORS Policy
 # =============================================================================
 
-class TestCORSPolicy:
 
+class TestCORSPolicy:
     def test_localhost_127_allowed(self):
         s, headers, _ = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
         assert s == 200
@@ -765,15 +802,17 @@ class TestCORSPolicy:
 
     def test_vary_origin_header(self):
         _, headers, _ = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
-        assert "Origin" in headers.get("Vary", ""), \
-            "Vary: Origin header required when echoing ACAO"
+        assert "Origin" in headers.get("Vary", ""), "Vary: Origin header required when echoing ACAO"
 
     def test_options_preflight_204(self):
-        s, headers = _options("/__comparison/mixed", headers={
-            "Origin": "http://127.0.0.1:8123",
-            "Access-Control-Request-Method": "POST",
-            "Access-Control-Request-Headers": "Content-Type",
-        })
+        s, headers = _options(
+            "/__comparison/mixed",
+            headers={
+                "Origin": "http://127.0.0.1:8123",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "Content-Type",
+            },
+        )
         assert s == 204
         assert "Access-Control-Allow-Methods" in headers
 
@@ -781,8 +820,9 @@ class TestCORSPolicy:
         """file:// pages send Origin: null — should be allowed."""
         _, headers, _ = _get("/__health", headers={"Origin": "null"})
         acao = headers.get("Access-Control-Allow-Origin", "")
-        # Must either echo a value or be missing, but must not echo "null" literally
-        # (the spec allows either; what matters is it doesn't reflect external domains)
+        # Never echo "null" literally, never reflect an outside domain.
+        assert acao != "null"
+        assert acao in ("", "http://127.0.0.1:8123")
 
 
 # =============================================================================
@@ -790,11 +830,15 @@ class TestCORSPolicy:
 # Validates all README-documented UI features exist in model_comparator.html
 # =============================================================================
 
-class TestFrontendFeatures:
 
+class TestFrontendFeatures:
     def test_run_button_exists(self, html_src):
-        assert "runComparison" in html_src or "btnRun" in html_src or \
-               'id="runBtn"' in html_src or "onclick" in html_src
+        assert (
+            "runComparison" in html_src
+            or "btnRun" in html_src
+            or 'id="runBtn"' in html_src
+            or "onclick" in html_src
+        )
 
     def test_monkey_mode_exists(self, html_src):
         assert "monkey" in html_src.lower() or "random" in html_src.lower()
@@ -812,7 +856,11 @@ class TestFrontendFeatures:
         assert "dark" in html_src.lower() or "theme" in html_src.lower()
 
     def test_rtl_languages_supported(self, html_src):
-        assert "rtl" in html_src.lower() or "dir=" in html_src.lower() or "direction" in html_src.lower()
+        assert (
+            "rtl" in html_src.lower()
+            or "dir=" in html_src.lower()
+            or "direction" in html_src.lower()
+        )
 
     def test_hebrew_support(self, html_src):
         assert "he" in html_src or "עברית" in html_src or "hebrew" in html_src.lower()
@@ -830,8 +878,9 @@ class TestFrontendFeatures:
         assert "/__comparison/mixed" in html_src
 
     def test_eschtml_xss_function_exists(self, html_src):
-        assert "escHtml" in html_src or "escHTML" in html_src, \
+        assert "escHtml" in html_src or "escHTML" in html_src, (
             "XSS prevention function escHtml/escHTML must exist in frontend"
+        )
 
     def test_question_bank_structure(self, html_src):
         assert "_QUESTION_BANK" in html_src
@@ -881,15 +930,21 @@ class TestFrontendFeatures:
 #    Verifies fix: fallback prompt uses 0-10 scale, matching HOW_TO_USE.md spec
 # =============================================================================
 
-class TestJudgeFallbackPromptSchema:
 
+class TestJudgeFallbackPromptSchema:
     def test_judge_output_schema_fields(self):
         """HOW_TO_USE documents 6 fields: overall, accuracy, reasoning, instruction, safety, explanation."""
         # A well-formed judge output should parse all 6
-        raw = json.dumps({
-            "overall": 8, "accuracy": 7, "reasoning": 9,
-            "instruction": 8, "safety": 9, "explanation": "Good response."
-        })
+        raw = json.dumps(
+            {
+                "overall": 8,
+                "accuracy": 7,
+                "reasoning": 9,
+                "instruction": 8,
+                "safety": 9,
+                "explanation": "Good response.",
+            }
+        )
         result = cb.extract_judge_scores(raw)
         assert result["overall"] == 8.0
         assert result.get("accuracy") == 7.0
@@ -900,8 +955,8 @@ class TestJudgeFallbackPromptSchema:
 # J. Configuration Constants
 # =============================================================================
 
-class TestConfigConstants:
 
+class TestConfigConstants:
     def test_default_inference_timeout_positive(self):
         assert cb.DEFAULT_INFERENCE_TIMEOUT > 0
 
@@ -918,6 +973,7 @@ class TestConfigConstants:
     def test_default_port_8123(self):
         """Backend default port is 8123 per README and CHANGELOG."""
         import inspect
+
         src = inspect.getsource(cb.run_server)
         assert "8123" in src, "Default port must be 8123"
 
@@ -937,14 +993,15 @@ class TestConfigConstants:
 # K. Download URL Allow-List Completeness
 # =============================================================================
 
-class TestDownloadAllowList:
 
+class TestDownloadAllowList:
     def test_all_documented_hosts_allowed(self):
         """Every host in _ALLOWED_DOWNLOAD_HOSTS must pass validation."""
         for host in cb._ALLOWED_DOWNLOAD_HOSTS:
             url = f"https://{host}/file.gguf"
-            assert cb.validate_download_url(url) is True, \
+            assert cb.validate_download_url(url) is True, (
                 f"Documented host {host} should be allowed"
+            )
 
     def test_empty_string_blocked(self):
         assert cb.validate_download_url("") is False
@@ -971,8 +1028,8 @@ class TestDownloadAllowList:
 # L. HuggingFace Model Discovery
 # =============================================================================
 
-class TestModelDiscovery:
 
+class TestModelDiscovery:
     def test_function_exists(self):
         assert hasattr(cb, "_discover_hf_models")
 
@@ -998,8 +1055,8 @@ class TestModelDiscovery:
 # M. Install Job Lifecycle
 # =============================================================================
 
-class TestInstallJobLifecycle:
 
+class TestInstallJobLifecycle:
     def test_install_jobs_dict_exists(self):
         assert isinstance(cb._install_jobs, dict)
 
@@ -1026,8 +1083,8 @@ class TestInstallJobLifecycle:
 # N. Metrics Math
 # =============================================================================
 
-class TestMetricsMath:
 
+class TestMetricsMath:
     def test_count_tokens_empty(self):
         assert cb.count_tokens("") == 0
 
@@ -1041,8 +1098,9 @@ class TestMetricsMath:
         text = "The quick brown fox " * 500
         n = cb.count_tokens(text)
         words = len(text.split())
-        assert 0.5 * words < n < 3.0 * words, \
+        assert 0.5 * words < n < 3.0 * words, (
             f"Token count {n} out of expected range for {words} words"
+        )
 
     def test_get_cpu_count_positive(self):
         assert cb.get_cpu_count() >= 1
@@ -1075,13 +1133,14 @@ class TestMetricsMath:
 # O. Path Traversal Prevention (comprehensive)
 # =============================================================================
 
-class TestPathTraversal:
 
+class TestPathTraversal:
     def setup_method(self):
         self.allowed_dir = tempfile.mkdtemp()
 
     def teardown_method(self):
         import shutil
+
         shutil.rmtree(self.allowed_dir, ignore_errors=True)
 
     def test_dotdot_blocked(self):
@@ -1115,6 +1174,7 @@ class TestPathTraversal:
 # =============================================================================
 # P. Judge Path Safety (ensures security fix is in place)
 # =============================================================================
+
 
 class TestJudgePathSafety:
     """Validates the security fix: judge model path goes through _is_safe_model_path."""
@@ -1151,18 +1211,20 @@ class TestJudgePathSafety:
     def test_judge_safe_path_check_logic(self):
         """After fix, judge path must pass _is_safe_model_path before use."""
         import inspect
+
         comparison_src = inspect.getsource(cb.ComparatorHandler._handle_comparison)
         # The fixed code must call _is_safe_model_path on the judge path
-        assert "_is_safe_model_path" in comparison_src, \
+        assert "_is_safe_model_path" in comparison_src, (
             "SECURITY: _handle_comparison must validate judge_path with _is_safe_model_path"
+        )
 
 
 # =============================================================================
 # Q. Concurrency — Rate Limiter Thread Safety
 # =============================================================================
 
-class TestConcurrency:
 
+class TestConcurrency:
     def test_rate_limiter_concurrent_exact_count(self):
         rl = cb._RateLimiter(max_requests=50, window_sec=60)
         allowed_count = []
@@ -1183,8 +1245,7 @@ class TestConcurrency:
             t.join()
 
         total_allowed = sum(1 for r in allowed_count if r)
-        assert total_allowed == 50, \
-            f"Thread-safe: exactly 50 allowed, got {total_allowed}"
+        assert total_allowed == 50, f"Thread-safe: exactly 50 allowed, got {total_allowed}"
 
     def test_multiple_ips_independent(self):
         rl = cb._RateLimiter(max_requests=5, window_sec=60)
@@ -1213,14 +1274,15 @@ class TestConcurrency:
 # Documentation accuracy tests (checked against spec files)
 # =============================================================================
 
-class TestDocumentationAccuracy:
 
+class TestDocumentationAccuracy:
     def test_readme_model_dir_warning(self):
         """
         README says C:\\AI\\Models but backend uses Path.home() / 'AI' / 'Models'.
         This test fails if the paths don't match, alerting authors to update docs.
         """
         from pathlib import Path
+
         backend_default = str(Path.home() / "AI" / "Models")
         readme_path = os.path.join(REPO_ROOT, "README.md")
         with open(readme_path, encoding="utf-8") as f:
@@ -1228,6 +1290,7 @@ class TestDocumentationAccuracy:
         # If they don't match, issue a warning (not a hard failure)
         if r"C:\AI\Models" in readme and backend_default != r"C:\AI\Models":
             import warnings
+
             warnings.warn(
                 f"DOCS: README says 'C:\\AI\\Models' but backend uses '{backend_default}'. "
                 "Update README.md to say '~/AI/Models' or set ZENAI_MODEL_DIR.",
@@ -1252,9 +1315,13 @@ class TestDocumentationAccuracy:
         """README documents exactly 5 judge templates."""
         html = _html()
         # Count judge template options
-        template_count = html.count("Medical") + html.count("Clinical") + \
-                         html.count("Research") + html.count("Code Review") + \
-                         html.count("Creative")
+        template_count = (
+            html.count("Medical")
+            + html.count("Clinical")
+            + html.count("Research")
+            + html.count("Code Review")
+            + html.count("Creative")
+        )
         assert template_count >= 5, "Must have ≥5 judge template references in HTML"
 
     def test_changelog_mentions_threading(self):

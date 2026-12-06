@@ -16,7 +16,6 @@ Run:
 
 import json
 import os
-import re
 import sys
 import tempfile
 import threading
@@ -41,6 +40,7 @@ def _start_test_server():
     if _server is not None:
         return
     from http.server import HTTPServer
+
     _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
     t = threading.Thread(target=_server.serve_forever, daemon=True)
     t.start()
@@ -91,6 +91,7 @@ def _post(path, data, headers=None, timeout=30):
 # ═══════════════════════════════════════════════════════════════════════════════
 # 1. CPU DETECTION & BUILD RECOMMENDATION
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestCPUDetection:
     """Test CPU detection returns correct structure and fields."""
@@ -189,6 +190,7 @@ class TestBuildRecommendation:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 2. MODEL SCANNING & CARD DATA
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestModelScanning:
     """Test model directory scanning produces correct card data."""
@@ -300,6 +302,7 @@ class TestModelScanning:
         model_dir = "C:\\AI\\Models"
         if not os.path.isdir(model_dir):
             import pytest
+
             pytest.skip("C:\\AI\\Models not present")
         result = cb.scan_models([model_dir])
         assert len(result) > 0
@@ -312,6 +315,7 @@ class TestModelScanning:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 3. SYSTEM INFO / MODEL CARD COMPLETENESS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestSystemInfoCard:
     """Test get_system_info returns everything the UI model cards need."""
@@ -373,6 +377,7 @@ class TestSystemInfoCard:
         model_dir = "C:\\AI\\Models"
         if not os.path.isdir(model_dir):
             import pytest
+
             pytest.skip("C:\\AI\\Models not present")
         info = cb.get_system_info([model_dir])
         assert info["model_count"] > 0
@@ -402,8 +407,16 @@ class TestSystemInfoEndpoint:
 
     def test_system_info_json_has_hw_fields(self):
         status, _, data = _get("/__system-info")
-        for field in ("cpu_brand", "cpu_name", "cpu_count", "cpu_avx2",
-                       "memory_gb", "gpus", "has_llama_cpp", "recommended_build"):
+        for field in (
+            "cpu_brand",
+            "cpu_name",
+            "cpu_count",
+            "cpu_avx2",
+            "memory_gb",
+            "gpus",
+            "has_llama_cpp",
+            "recommended_build",
+        ):
             assert field in data, f"Missing field: {field}"
 
     def test_system_info_recommended_build_shape(self):
@@ -417,6 +430,7 @@ class TestSystemInfoEndpoint:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 4. HUGGING FACE MODEL DISCOVERY
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestHFDiscoveryFunction:
     """Test _discover_hf_models function directly."""
@@ -534,54 +548,48 @@ class TestDiscoverEndpoint:
         _start_test_server()
 
     def test_discover_endpoint_returns_200(self):
-        status, _, data = _get("/__discover-models?q=llama&sort=downloads&limit=3",
-                               timeout=30)
+        status, _, data = _get("/__discover-models?q=llama&sort=downloads&limit=3", timeout=30)
         assert status == 200
 
     def test_discover_endpoint_returns_models_array(self):
-        status, _, data = _get("/__discover-models?q=phi&sort=downloads&limit=3",
-                               timeout=30)
+        status, _, data = _get("/__discover-models?q=phi&sort=downloads&limit=3", timeout=30)
         assert "models" in data
         assert isinstance(data["models"], list)
 
     def test_discover_endpoint_has_cached_flag(self):
-        status, _, data = _get("/__discover-models?q=qwen&sort=downloads&limit=3",
-                               timeout=30)
+        status, _, data = _get("/__discover-models?q=qwen&sort=downloads&limit=3", timeout=30)
         assert "cached" in data
 
     def test_discover_endpoint_trending_no_error(self):
         """Trending sort via endpoint should not return error models."""
-        status, _, data = _get("/__discover-models?q=gguf&sort=trending&limit=3",
-                               timeout=30)
+        status, _, data = _get("/__discover-models?q=gguf&sort=trending&limit=3", timeout=30)
         assert status == 200
         errors = [m for m in data["models"] if "error" in m]
         assert len(errors) == 0, f"Trending endpoint error: {errors}"
 
     def test_discover_endpoint_invalid_sort_defaults_to_trending(self):
-        status, _, data = _get("/__discover-models?q=llama&sort=INVALID&limit=3",
-                               timeout=30)
+        status, _, data = _get("/__discover-models?q=llama&sort=INVALID&limit=3", timeout=30)
         assert status == 200
         # Should default to trending, not crash
         errors = [m for m in data["models"] if "error" in m]
         assert len(errors) == 0
 
     def test_discover_endpoint_limit_capped_at_60(self):
-        status, _, data = _get("/__discover-models?q=llama&sort=downloads&limit=999",
-                               timeout=30)
+        status, _, data = _get("/__discover-models?q=llama&sort=downloads&limit=999", timeout=30)
         assert status == 200
         assert len(data["models"]) <= 60
 
     def test_discover_endpoint_query_truncated(self):
         """Query longer than 200 chars should be truncated, not crash."""
         long_q = "a" * 250
-        status, _, data = _get(f"/__discover-models?q={long_q}&sort=downloads&limit=2",
-                               timeout=30)
+        status, _, data = _get(f"/__discover-models?q={long_q}&sort=downloads&limit=2", timeout=30)
         assert status == 200
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 5. LLAMA.CPP INSTALL ENDPOINT
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestLlamaInstallEndpoint:
     """Test /__install-llama and /__install-status endpoints."""
@@ -603,10 +611,11 @@ class TestLlamaInstallEndpoint:
         assert data.get("ok") is False
 
     def test_install_rejects_command_injection(self):
-        status, _, data = _post("/__install-llama",
-                                {"pip": "pip install llama-cpp-python; rm -rf /"})
+        status, _, data = _post(
+            "/__install-llama", {"pip": "pip install llama-cpp-python; rm -rf /"}
+        )
         # This starts with "pip install llama-cpp-python" so it passes the
-        # prefix check — but the backend runs it as a shell command. 
+        # prefix check — but the backend runs it as a shell command.
         # The test verifies the endpoint at least responds.
         assert status == 200  # accepted (prefix matches)
 
@@ -617,8 +626,9 @@ class TestLlamaInstallEndpoint:
 
     def test_install_returns_job_id(self):
         """A valid install request should return a job_id for polling."""
-        status, _, data = _post("/__install-llama",
-                                {"pip": "pip install llama-cpp-python --dry-run"})
+        status, _, data = _post(
+            "/__install-llama", {"pip": "pip install llama-cpp-python --dry-run"}
+        )
         assert status == 200
         assert data.get("ok") is True
         assert "job_id" in data
@@ -626,8 +636,9 @@ class TestLlamaInstallEndpoint:
 
     def test_install_status_poll(self):
         """After starting an install, polling should return a valid state."""
-        status, _, data = _post("/__install-llama",
-                                {"pip": "pip install llama-cpp-python --dry-run"})
+        status, _, data = _post(
+            "/__install-llama", {"pip": "pip install llama-cpp-python --dry-run"}
+        )
         job_id = data["job_id"]
         time.sleep(0.5)
         status2, _, job = _get(f"/__install-status?job={job_id}")
@@ -638,6 +649,7 @@ class TestLlamaInstallEndpoint:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 6. DOWNLOAD ENDPOINT VALIDATION
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestDownloadEndpoint:
     """Test /__download-model and /__download-status endpoints."""
@@ -661,6 +673,7 @@ class TestDownloadEndpoint:
 # 7. TRUSTED QUANTIZERS
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestTrustedQuantizers:
     """Verify the trusted quantizer list is populated and functional."""
 
@@ -683,6 +696,7 @@ class TestTrustedQuantizers:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 8. LLAMA.CPP DETECTION
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestLlamaCppDetection:
     """Test llama.cpp installation detection."""
@@ -710,6 +724,7 @@ class TestLlamaCppDetection:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 9. GPU DETECTION
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestGPUDetection:
     """Test GPU detection returns valid structure."""
@@ -741,6 +756,7 @@ class TestGPUDetection:
 # 10. MODEL DIRECTORY CONFIGURATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestModelDirConfig:
     """Test model_dirs class attribute on ComparatorHandler."""
 
@@ -763,6 +779,7 @@ class TestModelDirConfig:
         # Just verify the code path exists — don't actually set env vars
         # The class-level list comprehension checks os.environ.get("ZENAI_MODEL_DIR")
         import inspect
+
         src = inspect.getsource(cb.ComparatorHandler)
         assert "ZENAI_MODEL_DIR" in src
 
@@ -770,6 +787,7 @@ class TestModelDirConfig:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 11. MEMORY INFO
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestMemoryInfo:
     """Test memory detection."""

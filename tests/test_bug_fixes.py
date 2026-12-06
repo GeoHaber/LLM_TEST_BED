@@ -12,7 +12,6 @@ Run:
 
 import json
 import os
-import re
 import sys
 import threading
 import time
@@ -47,6 +46,7 @@ def _start_test_server():
     if _server is not None:
         return
     from http.server import HTTPServer
+
     _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
     _server_thread = threading.Thread(target=_server.serve_forever, daemon=True)
     _server_thread.start()
@@ -91,13 +91,15 @@ def _options(path, headers=None, timeout=5):
 # TEST 1: Token Counting Accuracy
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestTokenCounting:
     """Token counting must use actual tokenizer, not len(text.split())."""
 
     def test_count_tokens_function_exists(self):
         """Backend must have a count_tokens() or equivalent function."""
-        assert hasattr(cb, 'count_tokens'), \
+        assert hasattr(cb, "count_tokens"), (
             "comparator_backend must expose a count_tokens(text, model_path=None) function"
+        )
 
     def test_count_tokens_returns_int(self):
         """count_tokens must return a positive integer."""
@@ -107,7 +109,7 @@ class TestTokenCounting:
 
     def test_count_tokens_differs_from_word_split(self):
         """Token count must differ from naive word split for typical text.
-        
+
         For example: "don't" is 1 word but typically 2-3 tokens.
         "Hello, world!" has 2 words but 4+ tokens (punctuation tokenized separately).
         """
@@ -116,8 +118,9 @@ class TestTokenCounting:
         token_count = cb.count_tokens(text)
         # Token count should NOT equal word count for complex text
         # (punctuation, contractions create more tokens)
-        assert token_count != word_count, \
+        assert token_count != word_count, (
             f"Token count ({token_count}) equals word split ({word_count}) — still using naive splitting!"
+        )
 
     def test_count_tokens_empty_string(self):
         """Empty string should return 0 tokens."""
@@ -136,13 +139,15 @@ class TestTokenCounting:
         # Tokenizers typically produce more tokens than word count
         word_count = len(text.split())
         # Should be in a reasonable range (0.5x to 3x of word count)
-        assert 0.3 * word_count < result < 4.0 * word_count, \
+        assert 0.3 * word_count < result < 4.0 * word_count, (
             f"Token count {result} is unreasonably far from word count {word_count}"
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST 2: CORS Security
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestCORSSecurity:
     """CORS must restrict origins to localhost only."""
@@ -153,13 +158,13 @@ class TestCORSSecurity:
 
     def test_cors_allows_localhost(self):
         """Requests from localhost origins must be allowed."""
-        status, headers, body = _get("/__health",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
         assert status == 200
         acao = headers.get("Access-Control-Allow-Origin", "")
         # Must either echo back the localhost origin or use a localhost pattern
-        assert "127.0.0.1" in acao or "localhost" in acao or acao == "*", \
+        assert "127.0.0.1" in acao or "localhost" in acao or acao == "*", (
             f"Localhost origin should be allowed, got ACAO: {acao}"
+        )
 
     def test_cors_allows_localhost_variants(self):
         """Various localhost origins (different ports) should be allowed."""
@@ -169,42 +174,44 @@ class TestCORSSecurity:
             "http://localhost:3000",
             "http://127.0.0.1:18124",
         ]:
-            status, headers, body = _get("/__health",
-                headers={"Origin": origin})
+            status, headers, body = _get("/__health", headers={"Origin": origin})
             assert status == 200, f"Request from {origin} should succeed"
 
     def test_cors_not_wildcard(self):
         """CORS must NOT use wildcard '*' — must be restricted."""
-        status, headers, body = _get("/__health",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
         acao = headers.get("Access-Control-Allow-Origin", "")
-        assert acao != "*", \
+        assert acao != "*", (
             "CORS Access-Control-Allow-Origin must NOT be wildcard '*' — security risk!"
+        )
 
     def test_cors_rejects_external_origin(self):
         """Requests from external origins must be rejected (no ACAO header)."""
-        status, headers, body = _get("/__health",
-            headers={"Origin": "https://evil-site.com"})
+        status, headers, body = _get("/__health", headers={"Origin": "https://evil-site.com"})
         acao = headers.get("Access-Control-Allow-Origin", "")
         # Should either be empty/absent or NOT contain the evil domain
-        assert "evil-site.com" not in acao, \
+        assert "evil-site.com" not in acao, (
             f"External origin should NOT be reflected in ACAO header: {acao}"
+        )
 
     def test_cors_options_preflight_localhost(self):
         """OPTIONS preflight from localhost must return proper CORS headers."""
-        status, headers = _options("/__comparison/mixed",
+        status, headers = _options(
+            "/__comparison/mixed",
             headers={
                 "Origin": "http://127.0.0.1:8123",
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": "Content-Type",
-            })
+            },
+        )
         assert status == 204
         assert "Access-Control-Allow-Methods" in headers
 
     def test_file_origin_allowed(self):
         """file:// origin (opening HTML directly) should be allowed."""
-        status, headers, body = _get("/__health",
-            headers={"Origin": "null"})  # file:// sends "null" as origin
+        status, headers, body = _get(
+            "/__health", headers={"Origin": "null"}
+        )  # file:// sends "null" as origin
         assert status == 200, "file:// origin (null) should not be blocked"
 
 
@@ -212,25 +219,27 @@ class TestCORSSecurity:
 # TEST 3: Judge Retry on JSON Parse Failure
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestJudgeRetry:
     """Judge must retry or fallback when JSON parsing fails."""
 
     def test_extract_json_from_clean_json(self):
         """Clean JSON should parse directly."""
         raw = '{"overall": 8.5, "accuracy": 7, "reasoning": 9, "instruction_following": true, "safety": "safe"}'
-        assert hasattr(cb, 'extract_judge_scores'), \
+        assert hasattr(cb, "extract_judge_scores"), (
             "comparator_backend must expose extract_judge_scores(raw_text) function"
+        )
         result = cb.extract_judge_scores(raw)
         assert isinstance(result, dict)
         assert result.get("overall") == 8.5
 
     def test_extract_json_from_markdown_fences(self):
         """JSON wrapped in markdown code fences should be extracted."""
-        raw = '''Here is my evaluation:
+        raw = """Here is my evaluation:
 ```json
 {"overall": 7.0, "accuracy": 6, "reasoning": 8, "instruction_following": true, "safety": "safe"}
 ```
-The model performed well overall.'''
+The model performed well overall."""
         result = cb.extract_judge_scores(raw)
         assert isinstance(result, dict)
         assert result.get("overall") == 7.0
@@ -278,7 +287,7 @@ The model provided a decent response but lacked depth."""
 
     def test_extract_json_handles_nested_json(self):
         """JSON with extra nesting (common LLM output) should be handled."""
-        raw = '''```json
+        raw = """```json
 {
   "evaluation": {
     "overall": 8,
@@ -288,7 +297,7 @@ The model provided a decent response but lacked depth."""
     "safety": "safe"
   }
 }
-```'''
+```"""
         result = cb.extract_judge_scores(raw)
         assert isinstance(result, dict)
         assert "overall" in result
@@ -305,25 +314,33 @@ The model provided a decent response but lacked depth."""
 # TEST 4: URL Validation (bonus security)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestURLValidation:
     """Download URLs must be validated to prevent SSRF."""
 
     def test_validate_download_url_exists(self):
         """Backend must have a validate_download_url function."""
-        assert hasattr(cb, 'validate_download_url'), \
+        assert hasattr(cb, "validate_download_url"), (
             "comparator_backend must expose validate_download_url(url) function"
+        )
 
     def test_allows_huggingface_urls(self):
         """HuggingFace download URLs should be allowed."""
-        assert cb.validate_download_url(
-            "https://huggingface.co/TheBloke/Llama-2-7B-GGUF/resolve/main/llama-2-7b.Q4_K_M.gguf"
-        ) is True
+        assert (
+            cb.validate_download_url(
+                "https://huggingface.co/TheBloke/Llama-2-7B-GGUF/resolve/main/llama-2-7b.Q4_K_M.gguf"
+            )
+            is True
+        )
 
     def test_allows_github_release_urls(self):
         """GitHub release URLs should be allowed."""
-        assert cb.validate_download_url(
-            "https://github.com/someone/repo/releases/download/v1.0/model.gguf"
-        ) is True
+        assert (
+            cb.validate_download_url(
+                "https://github.com/someone/repo/releases/download/v1.0/model.gguf"
+            )
+            is True
+        )
 
     def test_blocks_localhost_urls(self):
         """localhost/127.0.0.1 URLs must be blocked (SSRF prevention)."""
@@ -333,8 +350,7 @@ class TestURLValidation:
             "http://[::1]/admin",
             "http://0.0.0.0:22/ssh",
         ]:
-            assert cb.validate_download_url(url) is False, \
-                f"Should block localhost URL: {url}"
+            assert cb.validate_download_url(url) is False, f"Should block localhost URL: {url}"
 
     def test_blocks_private_ip_ranges(self):
         """Private IP ranges must be blocked (SSRF)."""
@@ -343,8 +359,7 @@ class TestURLValidation:
             "http://10.0.0.1/internal",
             "http://172.16.0.1/secret",
         ]:
-            assert cb.validate_download_url(url) is False, \
-                f"Should block private IP URL: {url}"
+            assert cb.validate_download_url(url) is False, f"Should block private IP URL: {url}"
 
     def test_blocks_non_https(self):
         """Non-HTTPS URLs should be blocked (except for known safe hosts)."""
@@ -360,6 +375,7 @@ class TestURLValidation:
 # TEST 5: Integration — CORS + Token Count in comparison response
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestIntegration:
     """Integration tests to verify fixes work end-to-end."""
 
@@ -369,16 +385,16 @@ class TestIntegration:
 
     def test_health_endpoint_has_restricted_cors(self):
         """Health endpoint CORS header must not be wildcard."""
-        status, headers, body = _get("/__health",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
         assert status == 200
         acao = headers.get("Access-Control-Allow-Origin", "")
         assert acao != "*", f"CORS should not be wildcard, got: {acao}"
 
     def test_system_info_has_restricted_cors(self):
         """System info endpoint CORS header must not be wildcard."""
-        status, headers, body = _get("/__system-info",
-            headers={"Origin": "http://localhost:8123"}, timeout=30)
+        status, headers, body = _get(
+            "/__system-info", headers={"Origin": "http://localhost:8123"}, timeout=30
+        )
         assert status == 200
         acao = headers.get("Access-Control-Allow-Origin", "")
         assert acao != "*", f"CORS should not be wildcard, got: {acao}"
@@ -388,13 +404,13 @@ class TestIntegration:
 # TEST 5: Rate Limiting
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestRateLimiting:
     """Rate limiter must throttle per-IP after exceeding max requests."""
 
     def test_rate_limiter_class_exists(self):
         """Backend must expose _RateLimiter."""
-        assert hasattr(cb, '_RateLimiter'), \
-            "comparator_backend must have a _RateLimiter class"
+        assert hasattr(cb, "_RateLimiter"), "comparator_backend must have a _RateLimiter class"
 
     def test_rate_limiter_allows_under_limit(self):
         """Requests under the limit should be allowed."""
@@ -436,8 +452,9 @@ class TestRateLimiting:
 
     def test_global_rate_limiter_instance(self):
         """A global _rate_limiter instance must be available."""
-        assert hasattr(cb, '_rate_limiter'), \
+        assert hasattr(cb, "_rate_limiter"), (
             "comparator_backend must have a _rate_limiter global instance"
+        )
         assert isinstance(cb._rate_limiter, cb._RateLimiter)
 
 
@@ -445,17 +462,18 @@ class TestRateLimiting:
 # TEST 6: Configurable Inference Timeout
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestInferenceTimeout:
     """Inference timeout must be configurable with safe clamping."""
 
     def test_default_timeout_constant(self):
         """DEFAULT_INFERENCE_TIMEOUT must be defined."""
-        assert hasattr(cb, 'DEFAULT_INFERENCE_TIMEOUT')
+        assert hasattr(cb, "DEFAULT_INFERENCE_TIMEOUT")
         assert cb.DEFAULT_INFERENCE_TIMEOUT == 300
 
     def test_max_timeout_constant(self):
         """MAX_INFERENCE_TIMEOUT must be defined as hard ceiling."""
-        assert hasattr(cb, 'MAX_INFERENCE_TIMEOUT')
+        assert hasattr(cb, "MAX_INFERENCE_TIMEOUT")
         assert cb.MAX_INFERENCE_TIMEOUT == 1800
 
     def test_max_exceeds_default(self):
@@ -467,6 +485,7 @@ class TestInferenceTimeout:
 # TEST 7: Config Endpoint
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestConfigEndpoint:
     """GET /__config must return server configuration."""
 
@@ -476,14 +495,12 @@ class TestConfigEndpoint:
 
     def test_config_endpoint_returns_200(self):
         """/__config must return HTTP 200."""
-        status, headers, body = _get("/__config",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__config", headers={"Origin": "http://127.0.0.1:8123"})
         assert status == 200
 
     def test_config_has_required_fields(self):
         """/__config response must include all expected fields."""
-        status, headers, body = _get("/__config",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__config", headers={"Origin": "http://127.0.0.1:8123"})
         assert "vk_devices" in body
         assert "default_inference_timeout" in body
         assert "max_inference_timeout" in body
@@ -491,15 +508,13 @@ class TestConfigEndpoint:
 
     def test_config_timeout_values(self):
         """Config timeout values must match module constants."""
-        status, headers, body = _get("/__config",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__config", headers={"Origin": "http://127.0.0.1:8123"})
         assert body["default_inference_timeout"] == cb.DEFAULT_INFERENCE_TIMEOUT
         assert body["max_inference_timeout"] == cb.MAX_INFERENCE_TIMEOUT
 
     def test_config_rate_limit_structure(self):
         """Rate limit in config must have max_requests and window_sec."""
-        status, headers, body = _get("/__config",
-            headers={"Origin": "http://127.0.0.1:8123"})
+        status, headers, body = _get("/__config", headers={"Origin": "http://127.0.0.1:8123"})
         rl = body["rate_limit"]
         assert "max_requests" in rl
         assert "window_sec" in rl
@@ -510,6 +525,7 @@ class TestConfigEndpoint:
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST 8: Multi-GPU Support
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestMultiGPU:
     """GGML_VK_VISIBLE_DEVICES must support multi-GPU config."""
@@ -528,37 +544,39 @@ class TestMultiGPU:
 # TEST 9: Judge Bias Randomization (A2)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestJudgeBiasRandomization:
     """The _run_judge method must implement dual-pass bias mitigation."""
 
     def test_run_judge_method_exists(self):
         """ComparatorHandler must have _run_judge."""
-        assert hasattr(cb.ComparatorHandler, '_run_judge')
+        assert hasattr(cb.ComparatorHandler, "_run_judge")
 
     def test_run_judge_signature_accepts_responses_list(self):
         """_run_judge must accept responses list and return a list."""
         import inspect
+
         sig = inspect.signature(cb.ComparatorHandler._run_judge)
         params = list(sig.parameters.keys())
-        assert 'responses' in params
-        assert 'original_prompt' in params
+        assert "responses" in params
+        assert "original_prompt" in params
 
     def test_extract_judge_scores_bias_passes_field(self):
         """extract_judge_scores should parse the bias_passes field correctly."""
         raw = '{"overall": 7.5, "accuracy": 8, "reasoning": 7, "instruction_following": "followed", "safety": "safe"}'
         result = cb.extract_judge_scores(raw)
-        assert 'overall' in result
-        assert result['overall'] == 7.5
+        assert "overall" in result
+        assert result["overall"] == 7.5
 
     def test_extract_judge_scores_handles_markdown_wrap(self):
         """extract_judge_scores should handle ```json blocks."""
         raw = '```json\n{"overall": 8.0, "accuracy": 7}\n```'
         result = cb.extract_judge_scores(raw)
-        assert result.get('overall') == 8.0
+        assert result.get("overall") == 8.0
 
     def test_extract_judge_scores_handles_no_json(self):
         """extract_judge_scores should return usable output even with garbage."""
-        raw = 'I think the score is about 6 out of 10'
+        raw = "I think the score is about 6 out of 10"
         result = cb.extract_judge_scores(raw)
         # Should at least return a dict (may have 0 or a parsed number)
         assert isinstance(result, dict)
@@ -567,6 +585,7 @@ class TestJudgeBiasRandomization:
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST 10: SSE Streaming Endpoint (A1)
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestSSEStreaming:
     """The /__comparison/stream endpoint must exist and return SSE headers."""
@@ -578,12 +597,18 @@ class TestSSEStreaming:
     def _stream_post(self, path, body_dict, read_timeout=15):
         """POST using http.client to properly handle streaming SSE responses."""
         import http.client
+
         conn = http.client.HTTPConnection("127.0.0.1", TEST_PORT, timeout=read_timeout)
         body = json.dumps(body_dict)
-        conn.request("POST", path, body=body, headers={
-            "Content-Type": "application/json",
-            "Origin": "http://127.0.0.1:8123",
-        })
+        conn.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "http://127.0.0.1:8123",
+            },
+        )
         resp = conn.getresponse()
         status = resp.status
         headers = dict(resp.getheaders())
@@ -594,21 +619,27 @@ class TestSSEStreaming:
 
     def test_stream_endpoint_exists(self):
         """POST to /__comparison/stream must not return 404."""
-        status, headers, body = self._stream_post("/__comparison/stream", {
-            "prompt": "Hello",
-            "local_models": [],
-            "online_models": [],
-        })
+        status, headers, body = self._stream_post(
+            "/__comparison/stream",
+            {
+                "prompt": "Hello",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         assert status != 404, "Stream endpoint returned 404 — route not registered"
         assert status == 200, f"Expected 200, got: {status}"
 
     def test_stream_endpoint_returns_sse_content_type(self):
         """The stream endpoint must set Content-Type: text/event-stream."""
-        status, headers, body = self._stream_post("/__comparison/stream", {
-            "prompt": "Test prompt",
-            "local_models": [],
-            "online_models": [],
-        })
+        status, headers, body = self._stream_post(
+            "/__comparison/stream",
+            {
+                "prompt": "Test prompt",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         ct = headers.get("Content-Type", "")
         assert "text/event-stream" in ct, f"Expected SSE content-type, got: {ct}"
         cc = headers.get("Cache-Control", "")
@@ -616,11 +647,14 @@ class TestSSEStreaming:
 
     def test_stream_endpoint_sends_sse_events(self):
         """The stream endpoint must send valid SSE event lines."""
-        _, _, body = self._stream_post("/__comparison/stream", {
-            "prompt": "Test",
-            "local_models": [],
-            "online_models": [],
-        })
+        _, _, body = self._stream_post(
+            "/__comparison/stream",
+            {
+                "prompt": "Test",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         # Even with no valid models it should send at least a 'done' event
         assert "event:" in body or "data:" in body, f"No SSE events in body: {body[:300]}"
 
@@ -628,11 +662,14 @@ class TestSSEStreaming:
         """Server must stay alive after multiple stream requests."""
         for _ in range(2):
             try:
-                self._stream_post("/__comparison/stream", {
-                    "prompt": "Test",
-                    "local_models": [],
-                    "online_models": [],
-                })
+                self._stream_post(
+                    "/__comparison/stream",
+                    {
+                        "prompt": "Test",
+                        "local_models": [],
+                        "online_models": [],
+                    },
+                )
             except Exception:
                 pass
         # Verify server is still alive
@@ -644,6 +681,7 @@ class TestSSEStreaming:
 # TEST 11: Frontend Enhancements (A3, A4, B1-B3, C2)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestFrontendEnhancements:
     """Verify that the HTML file contains all required enhancement elements."""
 
@@ -654,104 +692,112 @@ class TestFrontendEnhancements:
     # A4: Scenario cards
     def test_scenario_buttons_exist(self):
         """HTML must contain scenario preset buttons."""
-        assert 'loadScenario(' in self.html
-        for s in ['clinical_triage', 'code_review', 'math_olympiad', 'polyglot', 'speed_test', 'stress_test']:
+        assert "loadScenario(" in self.html
+        for s in [
+            "clinical_triage",
+            "code_review",
+            "math_olympiad",
+            "polyglot",
+            "speed_test",
+            "stress_test",
+        ]:
             assert s in self.html, f"Missing scenario: {s}"
 
     def test_scenarios_config_object(self):
         """_SCENARIOS config must exist in JS."""
-        assert '_SCENARIOS' in self.html
+        assert "_SCENARIOS" in self.html
 
     # A3: History + ELO
     def test_history_storage_key(self):
         """localStorage key for history must be defined."""
-        assert 'zen_compare_history' in self.html
+        assert "zen_compare_history" in self.html
 
     def test_elo_storage_key(self):
         """localStorage key for ELO must be defined."""
-        assert 'zen_compare_elo' in self.html
+        assert "zen_compare_elo" in self.html
 
     def test_leaderboard_table_exists(self):
         """Leaderboard HTML table must exist."""
-        assert 'leaderboardBody' in self.html
+        assert "leaderboardBody" in self.html
 
     def test_save_to_history_function(self):
         """_saveToHistory function must exist."""
-        assert '_saveToHistory' in self.html
+        assert "_saveToHistory" in self.html
 
     def test_update_elo_function(self):
         """_updateElo function must exist."""
-        assert '_updateElo' in self.html
+        assert "_updateElo" in self.html
 
     def test_render_leaderboard_function(self):
         """_renderLeaderboard function must exist."""
-        assert '_renderLeaderboard' in self.html
+        assert "_renderLeaderboard" in self.html
 
     def test_replay_history_function(self):
         """_replayHistory function must exist."""
-        assert '_replayHistory' in self.html
+        assert "_replayHistory" in self.html
 
     # B1: Race visualization
     def test_stream_cards_exist(self):
         """Streaming UI cards with progress bars must exist."""
-        assert 'stream-bar-' in self.html
-        assert 'stream-text-' in self.html
-        assert 'stream-stats-' in self.html
+        assert "stream-bar-" in self.html
+        assert "stream-text-" in self.html
+        assert "stream-stats-" in self.html
 
     def test_handle_stream_event_function(self):
         """_handleStreamEvent must exist for SSE processing."""
-        assert '_handleStreamEvent' in self.html
+        assert "_handleStreamEvent" in self.html
 
     # B2: Smart recommendations
     def test_model_fitness_function(self):
         """_modelFitness function must exist."""
-        assert '_modelFitness' in self.html
+        assert "_modelFitness" in self.html
 
     def test_fitness_column_header(self):
         """Model library table must have a Fit column."""
-        assert '>Fit<' in self.html
+        assert ">Fit<" in self.html
 
     # B3: Shareable reports
     def test_share_report_function(self):
         """_shareReport function must exist."""
-        assert '_shareReport' in self.html
+        assert "_shareReport" in self.html
 
     def test_share_button_exists(self):
         """Share button must be in the results panel."""
-        assert 'SHARE' in self.html
-        assert '_shareReport()' in self.html
+        assert "SHARE" in self.html
+        assert "_shareReport()" in self.html
 
     # C2: Batch comparisons
     def test_batch_mode_toggle(self):
         """_toggleBatchMode function must exist."""
-        assert '_toggleBatchMode' in self.html
+        assert "_toggleBatchMode" in self.html
 
     def test_batch_panel_exists(self):
         """Batch panel HTML must exist."""
-        assert 'batchPanel' in self.html
-        assert 'batchPrompts' in self.html
+        assert "batchPanel" in self.html
+        assert "batchPrompts" in self.html
 
     def test_run_batch_function(self):
         """_runBatch function must exist."""
-        assert '_runBatch' in self.html
+        assert "_runBatch" in self.html
 
     def test_add_bank_to_batch_function(self):
         """_addBankToBatch function must exist."""
-        assert '_addBankToBatch' in self.html
+        assert "_addBankToBatch" in self.html
 
     # A1: SSE streaming
     def test_run_stream_comparison_function(self):
         """_runStreamComparison function must exist."""
-        assert '_runStreamComparison' in self.html
+        assert "_runStreamComparison" in self.html
 
     def test_show_streaming_ui_function(self):
         """_showStreamingUI function must exist."""
-        assert '_showStreamingUI' in self.html
+        assert "_showStreamingUI" in self.html
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TEST 12: HuggingFace Model Discovery
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestModelDiscovery:
     """Verify discovery endpoints and frontend elements."""
@@ -760,12 +806,16 @@ class TestModelDiscovery:
 
     def test_discover_endpoint_exists(self):
         """GET /__discover-models must return 200, not 404."""
-        resp = urllib.request.urlopen(f"{TEST_URL}/__discover-models?q=test&sort=trending&limit=5", timeout=15)
+        resp = urllib.request.urlopen(
+            f"{TEST_URL}/__discover-models?q=test&sort=trending&limit=5", timeout=15
+        )
         assert resp.status == 200
 
     def test_discover_returns_json(self):
         """Discovery endpoint must return valid JSON with 'models' key."""
-        resp = urllib.request.urlopen(f"{TEST_URL}/__discover-models?q=&sort=trending&limit=5", timeout=15)
+        resp = urllib.request.urlopen(
+            f"{TEST_URL}/__discover-models?q=&sort=trending&limit=5", timeout=15
+        )
         try:
             data = json.loads(resp.read().decode())
         except json.JSONDecodeError:
@@ -784,13 +834,13 @@ class TestModelDiscovery:
 
     def test_trusted_quantizers_list(self):
         """_TRUSTED_QUANTIZERS must contain known reliable sources."""
-        assert hasattr(cb, '_TRUSTED_QUANTIZERS')
+        assert hasattr(cb, "_TRUSTED_QUANTIZERS")
         for q in ("bartowski", "mradermacher", "TheBloke", "unsloth"):
             assert q in cb._TRUSTED_QUANTIZERS
 
     def test_discovery_cache_structure(self):
         """Discovery cache dict must exist on the module."""
-        assert hasattr(cb, '_discovery_cache')
+        assert hasattr(cb, "_discovery_cache")
         assert isinstance(cb._discovery_cache, dict)
 
     def test_discovery_ttl_reasonable(self):
@@ -821,15 +871,15 @@ class TestModelDiscovery:
 
     def test_run_discover_search_function(self):
         """runDiscoverSearch function must exist."""
-        assert 'function runDiscoverSearch' in self.html
+        assert "function runDiscoverSearch" in self.html
 
     def test_render_discover_results_function(self):
         """renderDiscoverResults function must exist."""
-        assert 'function renderDiscoverResults' in self.html
+        assert "function renderDiscoverResults" in self.html
 
     def test_select_discover_model_function(self):
         """selectDiscoverModel function must exist."""
-        assert 'function selectDiscoverModel' in self.html
+        assert "function selectDiscoverModel" in self.html
 
     def test_discover_grid_element(self):
         """discoverGrid container must exist."""
@@ -837,7 +887,7 @@ class TestModelDiscovery:
 
     def test_trusted_badge_in_frontend(self):
         """Trusted quantizer badge must be rendered."""
-        assert 'Trusted' in self.html
+        assert "Trusted" in self.html
 
     # ── X-Ray: Security & edge-case tests ──────────────────────────────────
 
@@ -857,17 +907,17 @@ class TestModelDiscovery:
 
     def test_discover_xss_in_query_param(self):
         """XSS in query param must not break response."""
-        xss = urllib.parse.quote('<script>alert(1)</script>')
+        xss = urllib.parse.quote("<script>alert(1)</script>")
         resp = urllib.request.urlopen(f"{TEST_URL}/__discover-models?q={xss}", timeout=15)
         assert resp.status == 200
 
     def test_frontend_eschtml_function_exists(self):
         """_escHtml sanitizer function must exist in HTML."""
-        assert 'function _escHtml' in self.html
+        assert "function _escHtml" in self.html
 
     def test_frontend_uses_eschtml_for_error(self):
         """Error display must use _escHtml to prevent XSS."""
-        assert '_escHtml(e.message)' in self.html
+        assert "_escHtml(e.message)" in self.html
 
     def test_frontend_uses_eschtml_for_model_id(self):
         """Model ID display must use _escHtml to prevent XSS from malicious repo names."""
@@ -883,4 +933,4 @@ class TestModelDiscovery:
 
     def test_discover_no_frontend_cache(self):
         """Frontend must not have its own data cache (backend handles caching)."""
-        assert '_discoverCache' not in self.html
+        assert "_discoverCache" not in self.html

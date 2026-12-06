@@ -71,7 +71,9 @@ def test_every_recommended_pip_command_passes_the_install_gate():
         assert rec["pip"].startswith(gate), rec
         assert rec["reason"] and rec["note"], rec
     # the stock wheel is CPU-only: an AMD box must not be promised the GPU
-    amd = cb.recommend_llama_build({}, [{"vendor": "AMD", "backend": "ROCm/Vulkan", "name": "Radeon"}])
+    amd = cb.recommend_llama_build(
+        {}, [{"vendor": "AMD", "backend": "ROCm/Vulkan", "name": "Radeon"}]
+    )
     assert amd["build"].startswith("CPU")
     assert "CPU build" in amd["reason"]
     # an unsupported GPU must not hide the CPU's AVX2
@@ -85,13 +87,17 @@ def _sparse(path: str, mb: int = 60) -> None:
 
 
 def test_scan_lists_only_loadable_chat_models(tmp_path):
-    keep = ["Qwen-7B-Q4_K_M.gguf", "Big-Q4_K_M-00001-of-00002.gguf", "Llama-3-8B-Instruct-Q5_K_M.gguf"]
+    keep = [
+        "Qwen-7B-Q4_K_M.gguf",
+        "Big-Q4_K_M-00001-of-00002.gguf",
+        "Llama-3-8B-Instruct-Q5_K_M.gguf",
+    ]
     skip = [
-        "mmproj-gemma-BF16.gguf",            # vision projector
-        "mtp-gemma-4-26B-Q8_0.gguf",         # MTP draft head
-        "gemma-4-26B-it-qat-mtp.gguf",       # MTP draft head
-        "Big-Q4_K_M-00002-of-00002.gguf",    # later shard of a split model
-        "bitnet-i2_s.gguf",                  # needs a special llama.cpp build
+        "mmproj-gemma-BF16.gguf",  # vision projector
+        "mtp-gemma-4-26B-Q8_0.gguf",  # MTP draft head
+        "gemma-4-26B-it-qat-mtp.gguf",  # MTP draft head
+        "Big-Q4_K_M-00002-of-00002.gguf",  # later shard of a split model
+        "bitnet-i2_s.gguf",  # needs a special llama.cpp build
     ]
     for name in keep + skip:
         _sparse(str(tmp_path / name))

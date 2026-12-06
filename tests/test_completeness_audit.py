@@ -11,7 +11,6 @@ Run:
 import inspect
 import json
 import os
-import re
 import sys
 import threading
 import time
@@ -37,6 +36,7 @@ def _start_test_server():
     if _server is not None:
         return
     from http.server import HTTPServer
+
     _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
     t = threading.Thread(target=_server.serve_forever, daemon=True)
     t.start()
@@ -88,6 +88,7 @@ def _post(path, data, headers=None, timeout=30):
 # A. SPEC: "Up to 6 models per run in parallel threads"
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestParallelComparison:
     """Validate comparison accepts multiple models (even if paths don't exist)."""
 
@@ -96,31 +97,33 @@ class TestParallelComparison:
         _start_test_server()
 
     def test_comparison_accepts_empty_model_list(self):
-        status, _, body = _post("/__comparison/mixed", {
-            "prompt": "test", "local_models": [], "online_models": []
-        })
+        status, _, body = _post(
+            "/__comparison/mixed", {"prompt": "test", "local_models": [], "online_models": []}
+        )
         assert status == 200
         assert body["models_tested"] == 0
 
     def test_comparison_returns_responses_array(self):
-        status, _, body = _post("/__comparison/mixed", {
-            "prompt": "test", "local_models": [], "online_models": []
-        })
+        status, _, body = _post(
+            "/__comparison/mixed", {"prompt": "test", "local_models": [], "online_models": []}
+        )
         assert isinstance(body.get("responses"), list)
 
     def test_comparison_prompt_too_large_rejected(self):
         """Prompts exceeding MAX_PROMPT_TOKENS must be rejected."""
         huge_prompt = "word " * 20000  # Way over 8192 tokens
-        status, _, body = _post("/__comparison/mixed", {
-            "prompt": huge_prompt, "local_models": [], "online_models": []
-        })
+        status, _, body = _post(
+            "/__comparison/mixed", {"prompt": huge_prompt, "local_models": [], "online_models": []}
+        )
         assert status == 400
-        assert "too large" in body.get("error", "").lower() or "token" in body.get("error", "").lower()
+        assert (
+            "too large" in body.get("error", "").lower() or "token" in body.get("error", "").lower()
+        )
 
     def test_comparison_returns_timestamp(self):
-        status, _, body = _post("/__comparison/mixed", {
-            "prompt": "test", "local_models": [], "online_models": []
-        })
+        status, _, body = _post(
+            "/__comparison/mixed", {"prompt": "test", "local_models": [], "online_models": []}
+        )
         assert "timestamp" in body
         assert isinstance(body["timestamp"], float)
 
@@ -128,6 +131,7 @@ class TestParallelComparison:
 # ═══════════════════════════════════════════════════════════════════════════════
 # B. SPEC: "5 judge templates" with extract_judge_scores 5-layer fallback
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestJudgeScoreEdgeCases:
     """Additional edge cases for the 5-layer judge score extraction."""
@@ -192,6 +196,7 @@ class TestJudgeScoreEdgeCases:
 # D. SPEC: "SSE streaming" — /__comparison/stream
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestSSEStreamProtocol:
     """Validate the SSE protocol specifics."""
 
@@ -201,12 +206,18 @@ class TestSSEStreamProtocol:
 
     def _stream_post(self, body_dict, read_timeout=15):
         import http.client
+
         conn = http.client.HTTPConnection("127.0.0.1", TEST_PORT, timeout=read_timeout)
         body = json.dumps(body_dict)
-        conn.request("POST", "/__comparison/stream", body=body, headers={
-            "Content-Type": "application/json",
-            "Origin": "http://127.0.0.1:8123",
-        })
+        conn.request(
+            "POST",
+            "/__comparison/stream",
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "http://127.0.0.1:8123",
+            },
+        )
         resp = conn.getresponse()
         status = resp.status
         headers = dict(resp.getheaders())
@@ -215,33 +226,23 @@ class TestSSEStreamProtocol:
         return status, headers, body_data
 
     def test_stream_returns_200(self):
-        status, _, _ = self._stream_post({
-            "prompt": "Hello", "local_models": []
-        })
+        status, _, _ = self._stream_post({"prompt": "Hello", "local_models": []})
         assert status == 200
 
     def test_stream_content_type(self):
-        _, headers, _ = self._stream_post({
-            "prompt": "Hello", "local_models": []
-        })
+        _, headers, _ = self._stream_post({"prompt": "Hello", "local_models": []})
         assert "text/event-stream" in headers.get("Content-Type", "")
 
     def test_stream_no_cache(self):
-        _, headers, _ = self._stream_post({
-            "prompt": "Hello", "local_models": []
-        })
+        _, headers, _ = self._stream_post({"prompt": "Hello", "local_models": []})
         assert "no-cache" in headers.get("Cache-Control", "")
 
     def test_stream_contains_done_event(self):
-        _, _, body = self._stream_post({
-            "prompt": "Hello", "local_models": []
-        })
+        _, _, body = self._stream_post({"prompt": "Hello", "local_models": []})
         assert "event: done" in body
 
     def test_stream_done_payload_is_json(self):
-        _, _, body = self._stream_post({
-            "prompt": "Hello", "local_models": []
-        })
+        _, _, body = self._stream_post({"prompt": "Hello", "local_models": []})
         # Find the data: line after event: done
         for line in body.split("\n"):
             if line.startswith("data:") and "responses" in line:
@@ -255,9 +256,7 @@ class TestSSEStreamProtocol:
     def test_stream_rejects_oversized_prompt(self):
         """SSE should also reject oversized prompts."""
         huge = "word " * 20000
-        status, _, body = self._stream_post({
-            "prompt": huge, "local_models": []
-        })
+        status, _, body = self._stream_post({"prompt": huge, "local_models": []})
         # Should be 400 (JSON error response, not SSE)
         assert status == 400
 
@@ -265,6 +264,7 @@ class TestSSEStreamProtocol:
 # ═══════════════════════════════════════════════════════════════════════════════
 # E. SPEC: "Zena chat assistant" — /__chat
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestZenaChatEndpoint:
     """Validate chat endpoint input validation."""
@@ -274,29 +274,36 @@ class TestZenaChatEndpoint:
         _start_test_server()
 
     def test_chat_rejects_missing_model(self):
-        status, _, body = _post("/__chat", {
-            "model_path": "", "messages": [{"role": "user", "content": "hi"}]
-        })
+        status, _, body = _post(
+            "/__chat", {"model_path": "", "messages": [{"role": "user", "content": "hi"}]}
+        )
         assert status == 400
 
     def test_chat_rejects_nonexistent_model(self):
-        status, _, body = _post("/__chat", {
-            "model_path": "C:\\nonexistent\\fake.gguf",
-            "messages": [{"role": "user", "content": "hi"}]
-        })
+        status, _, body = _post(
+            "/__chat",
+            {
+                "model_path": "C:\\nonexistent\\fake.gguf",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
         assert status in (400, 403)
 
     def test_chat_rejects_path_outside_model_dirs(self):
-        status, _, body = _post("/__chat", {
-            "model_path": "C:\\Windows\\System32\\cmd.exe",
-            "messages": [{"role": "user", "content": "hi"}]
-        })
+        status, _, body = _post(
+            "/__chat",
+            {
+                "model_path": "C:\\Windows\\System32\\cmd.exe",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
         assert status in (400, 403)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # F. SPEC: "Model download from UI" + SSRF protection
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestDownloadEndpoint:
     """Validate download endpoint input validation."""
@@ -311,17 +318,19 @@ class TestDownloadEndpoint:
 
     def test_download_returns_job_id(self):
         """A valid-looking model string should return a job_id (download itself may fail)."""
-        status, _, body = _post("/__download-model", {
-            "model": "bartowski/test-repo/test.gguf",
-            "dest": os.path.join(REPO_ROOT, "test_download_temp"),
-        })
+        status, _, body = _post(
+            "/__download-model",
+            {
+                "model": "bartowski/test-repo/test.gguf",
+                "dest": os.path.join(REPO_ROOT, "test_download_temp"),
+            },
+        )
         assert status == 200
         assert "job_id" in body
 
     def test_download_status_unknown_job(self):
         status, _, body = _get(
-            "/__download-status?job=nonexistent",
-            {"Origin": "http://127.0.0.1:8123"}
+            "/__download-status?job=nonexistent", {"Origin": "http://127.0.0.1:8123"}
         )
         assert status == 200
         assert body.get("state") == "unknown"
@@ -330,6 +339,7 @@ class TestDownloadEndpoint:
 # ═══════════════════════════════════════════════════════════════════════════════
 # G. SPEC: "pip install llama-cpp-python from UI"
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestInstallEndpoint:
     """Validate install endpoint safety."""
@@ -340,16 +350,13 @@ class TestInstallEndpoint:
 
     def test_install_rejects_arbitrary_commands(self):
         """Only pip install llama-cpp-python should be allowed."""
-        status, _, body = _post("/__install-llama", {
-            "pip": "pip install malicious-package"
-        })
+        status, _, body = _post("/__install-llama", {"pip": "pip install malicious-package"})
         assert status == 400
         assert "only" in body.get("error", "").lower() or "llama" in body.get("error", "").lower()
 
     def test_install_status_unknown_job(self):
         status, _, body = _get(
-            "/__install-status?job=nonexistent",
-            {"Origin": "http://127.0.0.1:8123"}
+            "/__install-status?job=nonexistent", {"Origin": "http://127.0.0.1:8123"}
         )
         assert status == 200
         assert body.get("state") == "unknown"
@@ -358,6 +365,7 @@ class TestInstallEndpoint:
 # ═══════════════════════════════════════════════════════════════════════════════
 # H. SPEC: "HuggingFace Model Discovery" cached for 15 min
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestDiscoveryDetails:
     """Validate discovery caching and trusted quantizers."""
@@ -382,7 +390,7 @@ class TestDiscoveryDetails:
         # Sort must be validated
         status, _, body = _get(
             "/__discover-models?q=test&sort=invalid_sort&limit=5",
-            {"Origin": "http://127.0.0.1:8123"}
+            {"Origin": "http://127.0.0.1:8123"},
         )
         assert status == 200  # Should fallback to "trending", not error
 
@@ -390,6 +398,7 @@ class TestDiscoveryDetails:
 # ═══════════════════════════════════════════════════════════════════════════════
 # I. SPEC: "32 categorised question bank (6 categories)"
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestQuestionBankCompleteness:
     """Validate the HTML question bank has all 6 categories."""
@@ -421,6 +430,7 @@ class TestQuestionBankCompleteness:
 # J. SPEC: "Dark mode / RTL / 6 languages"
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestI18nAndTheme:
     """Validate internationalization and theme support."""
 
@@ -432,7 +442,9 @@ class TestI18nAndTheme:
         assert "toggleTheme" in self.html
 
     def test_dark_mode_localstorage(self):
-        assert "localStorage" in self.html and ("theme" in self.html.lower() or "dark" in self.html.lower())
+        assert "localStorage" in self.html and (
+            "theme" in self.html.lower() or "dark" in self.html.lower()
+        )
 
     def test_language_english(self):
         assert "setLang('en')" in self.html
@@ -460,6 +472,7 @@ class TestI18nAndTheme:
 # ═══════════════════════════════════════════════════════════════════════════════
 # K. SPEC Features: Scenario presets, Batch mode, CSV export, Share
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestAdvancedFeatures:
     """Validate spec-required advanced features exist in frontend."""
@@ -512,6 +525,7 @@ class TestAdvancedFeatures:
 # L. SPEC: Server binds to 127.0.0.1 only (security)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestServerSecurity:
     """Validate security constraints."""
 
@@ -539,6 +553,7 @@ class TestServerSecurity:
 # ═══════════════════════════════════════════════════════════════════════════════
 # M. SPEC: "Hardware auto-detection (CPU/GPU/RAM)"
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestHardwareDetectionIntegration:
     """Validate hardware detection integration via HTTP endpoint."""
@@ -574,6 +589,7 @@ class TestHardwareDetectionIntegration:
 # ═══════════════════════════════════════════════════════════════════════════════
 # N. RATE LIMITING ON HEAVY ENDPOINTS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestRateLimitingHTTP:
     """Validate rate limiting is enforced on heavy POST endpoints."""

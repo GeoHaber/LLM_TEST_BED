@@ -126,6 +126,7 @@ PRESETS: dict[str, tuple[str, str]] = {
     ),
 }
 
+
 # ── Bridge to zen_core_libs catalog (single source of truth) ─────────────
 # Imports the full curated catalog so `python download_model.py gemma4` etc. work.
 # Falls back gracefully if zen_core_libs is not installed.
@@ -142,6 +143,7 @@ def _load_zen_catalog_presets() -> dict[str, tuple[str, str]]:
             continue
         extra[m.id] = (m.repo_id, m.filename)
     return extra
+
 
 # Merge zen_core_libs catalog into PRESETS (local defs win on conflict)
 PRESETS.update(_load_zen_catalog_presets())
@@ -280,7 +282,10 @@ def _install_line_logged_tqdm() -> Any:
             n_done = int(getattr(self, "n", 0) or 0)
             if total and total > 0:
                 pct = 100.0 * n_done / total
-                if pct - self._zenai_last_log_pct >= 1.0 or n_done - self._zenai_last_log_n >= 8 * 1024 * 1024:
+                if (
+                    pct - self._zenai_last_log_pct >= 1.0
+                    or n_done - self._zenai_last_log_n >= 8 * 1024 * 1024
+                ):
                     gi_done = n_done / (1024.0**3)
                     gi_tot = total / (1024.0**3)
                     print(  # xray: ignore[PY-004]
@@ -290,7 +295,9 @@ def _install_line_logged_tqdm() -> Any:
                     self._zenai_last_log_pct = pct
                     self._zenai_last_log_n = n_done
             elif n_done > 0 and n_done - self._zenai_last_log_n >= 32 * 1024 * 1024:
-                print(f"[model] … downloaded {n_done / (1024**2):.0f} MiB …", flush=True)  # xray: ignore[PY-004]
+                print(
+                    f"[model] … downloaded {n_done / (1024**2):.0f} MiB …", flush=True
+                )  # xray: ignore[PY-004]
                 self._zenai_last_log_n = n_done
             return r
 
@@ -364,7 +371,8 @@ def main() -> int:
         "--profile",
         choices=sorted(MODEL_PROFILES.keys()),
         default=None,
-        help="Use a named model profile (overrides preset). Profiles: " + ", ".join(sorted(MODEL_PROFILES)),
+        help="Use a named model profile (overrides preset). Profiles: "
+        + ", ".join(sorted(MODEL_PROFILES)),
     )
     args = parser.parse_args()
 
@@ -373,7 +381,9 @@ def main() -> int:
         profile = MODEL_PROFILES[args.profile]
         args.preset = profile["preset"]
         print(f"[model] profile: {args.profile} — {profile['description']}")  # xray: ignore[PY-004]
-        print(f"[model]   recommended ctx: {profile['recommended_ctx']}, temp: {profile['temperature']}")  # xray: ignore[PY-004]
+        print(
+            f"[model]   recommended ctx: {profile['recommended_ctx']}, temp: {profile['temperature']}"
+        )  # xray: ignore[PY-004]
         bm = profile.get("benchmark", {})
         if bm:
             print(  # xray: ignore[PY-004]
@@ -386,7 +396,9 @@ def main() -> int:
     try:
         from huggingface_hub import hf_hub_download
     except ImportError:  # xray: ignore[QUAL-002]
-        print("Install huggingface_hub: pip install huggingface-hub", file=sys.stderr)  # xray: ignore[PY-004]
+        print(
+            "Install huggingface_hub: pip install huggingface-hub", file=sys.stderr
+        )  # xray: ignore[PY-004]
         return 1
 
     _install_line_logged_tqdm()
@@ -406,7 +418,9 @@ def main() -> int:
     print(f"[model] repo: {repo_id}")  # xray: ignore[PY-004]
     print(f"[model] file: {filename}")  # xray: ignore[PY-004]
     print(f"[model] target: {target_dir}")  # xray: ignore[PY-004]
-    print("[model] downloading (tqdm + periodic [model] … lines below)…", flush=True)  # xray: ignore[PY-004]
+    print(
+        "[model] downloading (tqdm + periodic [model] … lines below)…", flush=True
+    )  # xray: ignore[PY-004]
 
     with _cli_download_progress(), _download_heartbeat():
         local_path = hf_hub_download(

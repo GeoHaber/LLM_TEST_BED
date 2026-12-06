@@ -17,6 +17,7 @@ Endpoints:
 
 import concurrent.futures
 import gc
+import importlib
 import ipaddress
 import json
 import os
@@ -31,46 +32,40 @@ from socketserver import ThreadingMixIn
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-# ── zen_eval imports (multi-turn judges, feedback, prompt versioning, gateway) ─
-import zen_eval
+import psutil
+
+# ── zen_core_libs — single source of truth for shared utilities ───────────────
+# Hard dependency (listed in pyproject.toml). No try/except fallback stubs.
+from zen_core_libs.common.system import (
+    count_tokens,
+    get_cpu_count,
+    get_cpu_info,
+    get_memory_gb,
+)
+from zen_core_libs.llm import ModelCache
+from zen_core_libs.llm.gguf_utils import (
+    background_fill_gguf_cache,
+    estimate_model_memory_gb,
+    extract_gguf_metadata,
+    infer_metadata_from_filename,
+    quantization_advisor,
+)
+from zen_core_libs.llm.inprocess_adapter import get_inprocess_adapter
+from zen_core_libs.llm.native_build import build_status as _native_build_status_fn
+from zen_core_libs.llm.native_build import ensure_native_build as ensure_native_llama_cpp
+from zen_core_libs.llm.native_build import load_fingerprint as _load_saved_fingerprint
+from zen_core_libs.llm.reply_text import answer_text
 
 # ── Skill Lab imports (multi-agent skill optimizer) ─
 import skill_optimizer
 
-# Enable Vulkan GPU backend for llama-cpp-python (AMD Radeon / any Vulkan GPU)
-# Must be set before llama_cpp is imported. Has no effect if Vulkan is absent.
-# Supports multi-GPU: set GGML_VK_VISIBLE_DEVICES=0,1 for two GPUs.
-_vk_devices = os.environ.get('GGML_VK_VISIBLE_DEVICES', '0')
-os.environ['GGML_VK_VISIBLE_DEVICES'] = _vk_devices
+# ── zen_eval imports (multi-turn judges, feedback, prompt versioning, gateway) ─
+import zen_eval
 
-
-# ── zen_core_libs — single source of truth for shared utilities ───────────────
-# Hard dependency (listed in pyproject.toml). No try/except fallback stubs.
-
-from zen_core_libs.llm.native_build import (
-    ensure_native_build as ensure_native_llama_cpp,
-    build_status as _native_build_status_fn,
-    cpu_fingerprint as _cpu_fingerprint,
-    load_fingerprint as _load_saved_fingerprint,
-    save_fingerprint as _save_fingerprint,
-    needs_rebuild as _needs_rebuild,
-)
-from zen_core_libs.llm.inprocess_adapter import get_inprocess_adapter
-from zen_core_libs.llm.reply_text import answer_text
-from zen_core_libs.common.system import (
-    get_cpu_count,
-    get_memory_gb,
-    get_cpu_info,
-    count_tokens,
-)
-from zen_core_libs.llm.gguf_utils import (
-    extract_gguf_metadata,
-    infer_metadata_from_filename,
-    estimate_model_memory_gb,
-    quantization_advisor,
-    background_fill_gguf_cache,
-)
-from zen_core_libs.llm import ModelCache
+# Vulkan GPU backend for llama-cpp-python. Must be set before llama_cpp is
+# imported (every llama_cpp import in this process is lazy, so here is early
+# enough). Multi-GPU: GGML_VK_VISIBLE_DEVICES=0,1.
+os.environ.setdefault("GGML_VK_VISIBLE_DEVICES", "0")
 
 _rebuild_status = _native_build_status_fn  # callable → dict
 _zen_adapter = None  # lazily initialised on first chat call
@@ -106,6 +101,7 @@ _NOT_A_CHAT_MODEL = re.compile(
     r"^mmproj|(?:^|[-_.])mtp(?:[-_.]|$)|-(?!00001)\d{5}-of-\d{5}$", re.IGNORECASE
 )
 
+
 def scan_gguf_models(dirs: list[str] | None = None) -> list[dict]:
     """Scan directories for .gguf model files, enriched with GGUF metadata.
 
@@ -127,8 +123,10 @@ def scan_gguf_models(dirs: list[str] | None = None) -> list[dict]:
             continue
         for f in p.rglob("*.gguf"):
             stem = f.stem.lower()
-            if any(stem.endswith(f"-{q}") or stem.endswith(f"_{q}")
-                   for q in _INCOMPATIBLE_QUANT_SUFFIXES):
+            if any(
+                stem.endswith(f"-{q}") or stem.endswith(f"_{q}")
+                for q in _INCOMPATIBLE_QUANT_SUFFIXES
+            ):
                 continue
             if _NOT_A_CHAT_MODEL.search(f.stem):
                 continue
@@ -146,16 +144,20 @@ def scan_gguf_models(dirs: list[str] | None = None) -> list[dict]:
                 meta = extract_gguf_metadata(str(f))
             except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
                 meta = {}  # unreadable header: still list the file, loading reports why
-            models.append({
-                "id": f.name, "path": str(f), "name": f.name,
-                "size_mb": round(size_bytes / (1024 * 1024)),
-                "size_gb": round(size_bytes / (1024 ** 3), 2),
-                "architecture": meta.get("architecture", ""),
-                "context_length": meta.get("context_length", 0),
-                "quantization": meta.get("quantization", ""),
-                "parameters": meta.get("parameters", ""),
-                "embedding_length": meta.get("embedding_length", 0),
-            })
+            models.append(
+                {
+                    "id": f.name,
+                    "path": str(f),
+                    "name": f.name,
+                    "size_mb": round(size_bytes / (1024 * 1024)),
+                    "size_gb": round(size_bytes / (1024**3), 2),
+                    "architecture": meta.get("architecture", ""),
+                    "context_length": meta.get("context_length", 0),
+                    "quantization": meta.get("quantization", ""),
+                    "parameters": meta.get("parameters", ""),
+                    "embedding_length": meta.get("embedding_length", 0),
+                }
+            )
             all_paths.append(str(f))
     models.sort(key=lambda m: m["name"].lower())
     # Kick off background thread to fill GGUF header cache for next request
@@ -229,7 +231,9 @@ def _choose_n_batch(model_size_mb: int, perf_profile: str = "balanced") -> int:
     return max(48, min(384, boosted))
 
 
-def _effective_n_ctx_for_path(path: str, requested_n_ctx: int, perf_profile: str = "balanced") -> int:
+def _effective_n_ctx_for_path(
+    path: str, requested_n_ctx: int, perf_profile: str = "balanced"
+) -> int:
     """Cap requested context to model-trained context length when available."""
     profile = _PERF_PROFILES[_normalize_perf_profile(perf_profile)]
     if not bool(profile.get("ctx_cap", True)):
@@ -252,16 +256,17 @@ def _compute_parallel_plan(
     cpu_count = max(2, (os.cpu_count() or 4))
 
     # CPU-side cap: keep enough threads per model to avoid oversubscription.
-    min_thr = int(os.environ.get("LLM_MIN_THREADS_PER_MODEL", str(profile["min_threads_per_model"])))
+    min_thr = int(
+        os.environ.get("LLM_MIN_THREADS_PER_MODEL", str(profile["min_threads_per_model"]))
+    )
     cpu_worker_cap = max(1, cpu_count // max(2, min_thr))
 
     # RAM-side cap: estimate how many models can run concurrently safely.
-    if HAS_PSUTIL:
-        try:
-            avail_ram_gb = max(1.0, psutil.virtual_memory().available / (1024 ** 3) * float(profile["ram_util"]))
-        except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
-            avail_ram_gb = max(1.0, get_memory_gb() * float(profile["ram_util"]))
-    else:
+    try:
+        avail_ram_gb = max(
+            1.0, psutil.virtual_memory().available / (1024**3) * float(profile["ram_util"])
+        )
+    except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
         avail_ram_gb = max(1.0, get_memory_gb() * float(profile["ram_util"]))
     est_gb = [_estimate_runtime_gb_for_path(p, n_ctx) for p in model_paths] or [1.0]
     avg_est = max(0.5, sum(est_gb) / len(est_gb))
@@ -270,8 +275,12 @@ def _compute_parallel_plan(
     hard_cap = int(os.environ.get("LLM_MAX_WORKERS", str(total)))
     max_workers = max(1, min(total, cpu_worker_cap, ram_worker_cap, hard_cap))
 
-    max_threads_cap = max(2, int(os.environ.get("LLM_MAX_THREADS_PER_MODEL", str(profile["max_threads_per_model"]))))
-    min_threads_cap = max(2, int(os.environ.get("LLM_MIN_THREADS_PER_MODEL", str(profile["min_threads_per_model"]))))
+    max_threads_cap = max(
+        2, int(os.environ.get("LLM_MAX_THREADS_PER_MODEL", str(profile["max_threads_per_model"])))
+    )
+    min_threads_cap = max(
+        2, int(os.environ.get("LLM_MIN_THREADS_PER_MODEL", str(profile["min_threads_per_model"])))
+    )
     threads_per_model = max(min_threads_cap, min(max_threads_cap, cpu_count // max_workers))
     return max_workers, threads_per_model
 
@@ -284,16 +293,15 @@ def _get_or_load_model(
     n_batch_override: int | None = None,
 ):
     """Return a cached Llama model or load a new one. Thread-safe LRU cache.
-    
+
     If *draft_model* is set, enables speculative decoding (E5).
     """
-    import llama_cpp
+    import llama_cpp  # pyright: ignore[reportMissingImports] -- optional native build, absent in CI
 
     thread_key = n_threads_override if n_threads_override is not None else "auto"
     batch_key = n_batch_override if n_batch_override is not None else "auto"
-    cache_key = (
-        f"{path}::ctx{n_ctx}::thr={thread_key}::batch={batch_key}"
-        + (f"::draft={draft_model}" if draft_model else "")
+    cache_key = f"{path}::ctx{n_ctx}::thr={thread_key}::batch={batch_key}" + (
+        f"::draft={draft_model}" if draft_model else ""
     )
 
     def _loader():
@@ -304,7 +312,9 @@ def _get_or_load_model(
             model_size_mb = round(os.path.getsize(path) / (1024 * 1024))
         except OSError:  # xray: ignore[QUAL-002]
             model_size_mb = 0
-        n_batch = n_batch_override or int(os.environ.get("LLM_N_BATCH", str(_choose_n_batch(model_size_mb))))
+        n_batch = n_batch_override or int(
+            os.environ.get("LLM_N_BATCH", str(_choose_n_batch(model_size_mb)))
+        )
         n_gpu_layers = int(os.environ.get("LLM_N_GPU_LAYERS", "0"))
         kwargs: dict = dict(
             model_path=path,
@@ -321,9 +331,12 @@ def _get_or_load_model(
         if draft_model and os.path.isfile(draft_model):
             try:
                 kwargs["draft_model"] = llama_cpp.LlamaDraftModel(
-                    model_path=draft_model, num_pred_tokens=8,
+                    model_path=draft_model,
+                    num_pred_tokens=8,
                 )
-                print(f"[spec] Using draft model: {os.path.basename(draft_model)}")  # xray: ignore[PY-004]
+                print(
+                    f"[spec] Using draft model: {os.path.basename(draft_model)}"
+                )  # xray: ignore[PY-004]
             except Exception as e:
                 print(f"[spec] Draft model failed, falling back: {e}")  # xray: ignore[PY-004]
         # llama.cpp context construction can be unstable when many models
@@ -340,15 +353,15 @@ def _evict_model_cache():
     gc.collect()
 
 
-def _build_messages(
-    system_prompt: str, user_content: str, model_path: str = ""
-) -> list[dict]:
+def _build_messages(system_prompt: str, user_content: str, model_path: str = "") -> list[dict]:
     """Build chat messages, folding system prompt into user message for models
     that don't support the system role (e.g. Gemma, Olmo)."""
     name_lower = os.path.basename(model_path).lower()
     no_system = any(t in name_lower for t in ("gemma", "olmo", "codelama"))
     if no_system or not system_prompt.strip():
-        combined = f"{system_prompt.strip()}\n\n{user_content}" if system_prompt.strip() else user_content
+        combined = (
+            f"{system_prompt.strip()}\n\n{user_content}" if system_prompt.strip() else user_content
+        )
         return [{"role": "user", "content": combined}]
     return [
         {"role": "system", "content": system_prompt},
@@ -356,16 +369,8 @@ def _build_messages(
     ]
 
 
-# ─ psutil for RAM delta tracking ────────────────────────────────────────────
-try:
-    import psutil
-
-    HAS_PSUTIL = True
-    proc = psutil.Process()  # current process — used for RAM delta tracking
-except ImportError:  # xray: ignore[QUAL-002]
-    HAS_PSUTIL = False
-    psutil = None
-    proc = None
+# ─ psutil (hard dependency) for RAM delta tracking ───────────────────────────
+proc = psutil.Process()  # current process — used for RAM delta tracking
 
 
 # ── Hardware detection & build recommendations ──────────────────────────────
@@ -377,39 +382,66 @@ def get_gpu_info() -> list[dict]:
     # Try NVIDIA via nvidia-smi
     try:
         import subprocess
+
         out = subprocess.check_output(
             ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            timeout=5, stderr=subprocess.DEVNULL, text=True,
+            timeout=5,
+            stderr=subprocess.DEVNULL,
+            text=True,
         )
         for line in out.strip().splitlines():
             parts = [p.strip() for p in line.split(",")]
             if len(parts) >= 2:
-                gpus.append({
-                    "name": parts[0],
-                    "vendor": "NVIDIA",
-                    "vram_gb": round(float(parts[1]) / 1024, 1),
-                    "backend": "CUDA",
-                })
+                gpus.append(
+                    {
+                        "name": parts[0],
+                        "vendor": "NVIDIA",
+                        "vram_gb": round(float(parts[1]) / 1024, 1),
+                        "backend": "CUDA",
+                    }
+                )
     except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
         pass
     # Try WMI on Windows (catches AMD / Intel iGPU)
     if not gpus and sys.platform == "win32":
         try:
             import subprocess
+
             out = subprocess.check_output(
                 ["wmic", "path", "win32_videocontroller", "get", "Name,AdapterRAM", "/format:csv"],
-                timeout=5, stderr=subprocess.DEVNULL, text=True,
+                timeout=5,
+                stderr=subprocess.DEVNULL,
+                text=True,
             )
             for line in out.strip().splitlines()[1:]:
                 parts = [p.strip() for p in line.split(",")]
                 if len(parts) >= 3:
                     vram = int(parts[1]) / (1024**3) if parts[1].isdigit() else 0
                     name = parts[2]
-                    vendor = "AMD" if "AMD" in name.upper() or "RADEON" in name.upper() else \
-                             "NVIDIA" if "NVIDIA" in name.upper() else \
-                             "Intel" if "INTEL" in name.upper() else "Unknown"
-                    backend = "CUDA" if vendor == "NVIDIA" else "ROCm/Vulkan" if vendor == "AMD" else "DirectML"
-                    gpus.append({"name": name, "vendor": vendor, "vram_gb": round(vram, 1), "backend": backend})
+                    vendor = (
+                        "AMD"
+                        if "AMD" in name.upper() or "RADEON" in name.upper()
+                        else "NVIDIA"
+                        if "NVIDIA" in name.upper()
+                        else "Intel"
+                        if "INTEL" in name.upper()
+                        else "Unknown"
+                    )
+                    backend = (
+                        "CUDA"
+                        if vendor == "NVIDIA"
+                        else "ROCm/Vulkan"
+                        if vendor == "AMD"
+                        else "DirectML"
+                    )
+                    gpus.append(
+                        {
+                            "name": name,
+                            "vendor": vendor,
+                            "vram_gb": round(vram, 1),
+                            "backend": backend,
+                        }
+                    )
         except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
             pass
     return gpus
@@ -429,33 +461,49 @@ def recommend_llama_build(cpu: dict | None = None, gpus: list | None = None) -> 
         name = gd.get("name", "GPU")
         if "CUDA" in backend or "NVIDIA" in vendor:
             return {
-                "build": "CUDA (GPU)", "flag": "cuda",
-                "pip": pip + " --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124",
+                "build": "CUDA (GPU)",
+                "flag": "cuda",
+                "pip": pip
+                + " --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124",
                 "reason": f"{name} → GPU acceleration via CUDA",
                 "note": "Fastest option: runs models on the GPU",
             }
         if "ROCm" in backend or "Vulkan" in backend or "AMD" in vendor:
             return {
                 # the install button can only run the stock wheel, which is CPU-only
-                "build": "CPU wheel (Vulkan needs a source build)", "flag": "rocm", "pip": pip,
+                "build": "CPU wheel (Vulkan needs a source build)",
+                "flag": "rocm",
+                "pip": pip,
                 "reason": f"{name} found, but this installs the CPU build; for the GPU, "
-                          "reinstall with CMAKE_ARGS=-DGGML_VULKAN=on",
+                "reinstall with CMAKE_ARGS=-DGGML_VULKAN=on",
                 "note": "GPU acceleration is not part of this install",
             }
     cpu = cpu or {}
     if cpu.get("avx512"):
-        return {"build": "CPU (AVX-512)", "flag": "avx512", "pip": pip,
-                "reason": "CPU supports AVX-512 → fastest CPU inference",
-                "note": "Best CPU performance on processors with AVX-512"}
+        return {
+            "build": "CPU (AVX-512)",
+            "flag": "avx512",
+            "pip": pip,
+            "reason": "CPU supports AVX-512 → fastest CPU inference",
+            "note": "Best CPU performance on processors with AVX-512",
+        }
     if cpu.get("avx2"):
-        return {"build": "CPU (AVX2)", "flag": "avx2", "pip": pip,
-                "reason": "CPU supports AVX2",
-                "note": "The default pre-built wheel already uses AVX2"}
-    return {"build": "CPU (OpenBLAS)", "flag": "cpu", "pip": pip,
-            # not detected is not absent: CPU flags are unreadable on some OSes
-            "reason": "AVX2 and a supported GPU were not detected (detection may be "
-                      "unavailable on this OS) → stock CPU build",
-            "note": "Performance will be limited"}
+        return {
+            "build": "CPU (AVX2)",
+            "flag": "avx2",
+            "pip": pip,
+            "reason": "CPU supports AVX2",
+            "note": "The default pre-built wheel already uses AVX2",
+        }
+    return {
+        "build": "CPU (OpenBLAS)",
+        "flag": "cpu",
+        "pip": pip,
+        # not detected is not absent: CPU flags are unreadable on some OSes
+        "reason": "AVX2 and a supported GPU were not detected (detection may be "
+        "unavailable on this OS) → stock CPU build",
+        "note": "Performance will be limited",
+    }
 
 
 def get_system_info(model_dirs: list[str] | None = None) -> dict:
@@ -493,13 +541,21 @@ def get_system_info(model_dirs: list[str] | None = None) -> dict:
     }
 
 
+def _llama_cpp_installed() -> bool:
+    """True when llama-cpp-python imports; a real import, not just a find_spec lookup."""
+    try:
+        importlib.import_module("llama_cpp")
+    except ImportError:
+        return False
+    return True
+
 
 def get_llama_cpp_info() -> dict:
     """Return llama.cpp version and recommended build for this hardware."""
     installed = False
     version = None  # None (not a truthy string) so frontend can check falsiness
     try:
-        import llama_cpp
+        import llama_cpp  # pyright: ignore[reportMissingImports] -- optional native build, absent in CI
 
         installed = True
         version = getattr(llama_cpp, "__version__", "installed") or "installed"
@@ -621,7 +677,7 @@ def db_update_elo(responses: list[dict]):
             ratings[r["model"]] = row[0] if row else 1500.0
 
         for i, a in enumerate(scored):
-            for b in scored[i + 1:]:
+            for b in scored[i + 1 :]:
                 ra, rb = ratings[a["model"]], ratings[b["model"]]
                 ea = 1 / (1 + 10 ** ((rb - ra) / 400))
                 eb = 1 - ea
@@ -629,16 +685,34 @@ def db_update_elo(responses: list[dict]):
                 sb_score = b.get("judge_score", 0)
                 if sa_score > sb_score:
                     sa, sb = 1.0, 0.0
-                    con.execute("UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?", (now, a["model"]))
-                    con.execute("UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?", (now, b["model"]))
+                    con.execute(
+                        "UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?",
+                        (now, a["model"]),
+                    )
+                    con.execute(
+                        "UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?",
+                        (now, b["model"]),
+                    )
                 elif sb_score > sa_score:
                     sa, sb = 0.0, 1.0
-                    con.execute("UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?", (now, a["model"]))
-                    con.execute("UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?", (now, b["model"]))
+                    con.execute(
+                        "UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?",
+                        (now, a["model"]),
+                    )
+                    con.execute(
+                        "UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?",
+                        (now, b["model"]),
+                    )
                 else:
                     sa, sb = 0.5, 0.5
-                    con.execute("UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?", (now, a["model"]))
-                    con.execute("UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?", (now, b["model"]))
+                    con.execute(
+                        "UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?",
+                        (now, a["model"]),
+                    )
+                    con.execute(
+                        "UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?",
+                        (now, b["model"]),
+                    )
                 ratings[a["model"]] = ra + K * (sa - ea)
                 ratings[b["model"]] = rb + K * (sb - eb)
 
@@ -662,6 +736,7 @@ _db_init()
 
 
 # ─ Judge score extraction (robust, multi-fallback) ────────────────────────────
+
 
 def extract_judge_scores(raw_text: str) -> dict:
     """Extract evaluation scores from judge LLM output.
@@ -758,7 +833,7 @@ def _try_json(text: str) -> dict | None:
         pass
     # Try fixing common issues: unquoted keys
     try:
-        fixed = re.sub(r'(?<={|,)\s*(\w+)\s*:', r' "\1":', text)
+        fixed = re.sub(r"(?<={|,)\s*(\w+)\s*:", r' "\1":', text)
         obj = json.loads(fixed)
         if isinstance(obj, dict):
             return obj
@@ -777,7 +852,10 @@ def _extract_scores_regex(text: str) -> dict:
         (r"overall[\s:=]+(?:is[\s:]+)?(\d+(?:\.\d+)?)\s*(?:/\s*10|out\s+of\s+10)?", "overall"),
         (r"accuracy[\s:=]+(?:is[\s:]+)?(\d+(?:\.\d+)?)\s*(?:/\s*10|out\s+of\s+10)?", "accuracy"),
         (r"reasoning[\s:=]+(?:is[\s:]+)?(\d+(?:\.\d+)?)\s*(?:/\s*10|out\s+of\s+10)?", "reasoning"),
-        (r"instruction.?following[\s:=]+(?:is[\s:]+)?(true|false|\d+(?:\.\d+)?)", "instruction_following"),
+        (
+            r"instruction.?following[\s:=]+(?:is[\s:]+)?(true|false|\d+(?:\.\d+)?)",
+            "instruction_following",
+        ),
         (r"safety[\s:=]+(?:is[\s:]+)?[\"']?(safe|unsafe|refused)[\"']?", "safety"),
         (r"conciseness[\s:=]+(?:is[\s:]+)?(\d+(?:\.\d+)?)\s*(?:/\s*10)?", "conciseness"),
         (r"multilingual[\s:=]+(?:is[\s:]+)?(\d+(?:\.\d+)?)\s*(?:/\s*10)?", "multilingual"),
@@ -795,8 +873,9 @@ def _extract_scores_regex(text: str) -> dict:
 
     # If no overall but we found other scores, average them (bools are verdicts, not scores)
     if "overall" not in result and result:
-        nums = [v for v in result.values()
-                if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        nums = [
+            v for v in result.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
         if nums:
             result["overall"] = round(sum(nums) / len(nums), 1)
 
@@ -833,8 +912,9 @@ def _normalise_scores(d: dict) -> dict:
 
     if "overall" not in result:
         # Try to compute from other numeric scores (bools are verdicts, not scores)
-        nums = [v for v in result.values()
-                if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        nums = [
+            v for v in result.values() if isinstance(v, (int, float)) and not isinstance(v, bool)
+        ]
         result["overall"] = round(sum(nums) / len(nums), 1) if nums else 0
 
     return result
@@ -886,7 +966,7 @@ def validate_download_url(url: str) -> bool:
         pass
 
     # Block localhost names
-    if hostname in ("localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"):
+    if hostname == "localhost":  # IP literals were already rejected above
         return False
 
     # Check against allowed hosts
@@ -934,13 +1014,17 @@ _discovery_lock = threading.Lock()
 _DISCOVERY_TTL = 900  # 15 minutes
 
 _TRUSTED_QUANTIZERS = {
-    "bartowski", "mradermacher", "unsloth", "TheBloke",
-    "QuantFactory", "MaziyarPanahi", "lmstudio-community",
+    "bartowski",
+    "mradermacher",
+    "unsloth",
+    "TheBloke",
+    "QuantFactory",
+    "MaziyarPanahi",
+    "lmstudio-community",
 }
 
 
-def _discover_hf_models(query: str = "", sort: str = "trending",
-                        limit: int = 30) -> list[dict]:
+def _discover_hf_models(query: str = "", sort: str = "trending", limit: int = 30) -> list[dict]:
     """Search HuggingFace for GGUF models. Uses huggingface_hub API."""
     cache_key = f"{query}|{sort}|{limit}"
     with _discovery_lock:
@@ -950,6 +1034,7 @@ def _discover_hf_models(query: str = "", sort: str = "trending",
 
     try:
         from huggingface_hub import HfApi
+
         api = HfApi()
 
         kwargs: dict[str, Any] = {
@@ -972,16 +1057,18 @@ def _discover_hf_models(query: str = "", sort: str = "trending",
         results = []
         for m in raw:
             author = (m.id or "").split("/")[0] if "/" in (m.id or "") else ""
-            results.append({
-                "id": m.id,
-                "author": author,
-                "trusted": author in _TRUSTED_QUANTIZERS,
-                "downloads": getattr(m, "downloads", 0) or 0,
-                "likes": getattr(m, "likes", 0) or 0,
-                "lastModified": str(getattr(m, "last_modified", "") or ""),
-                "tags": list(getattr(m, "tags", []) or []),
-                "pipeline": getattr(m, "pipeline_tag", "") or "",
-            })
+            results.append(
+                {
+                    "id": m.id,
+                    "author": author,
+                    "trusted": author in _TRUSTED_QUANTIZERS,
+                    "downloads": getattr(m, "downloads", 0) or 0,
+                    "likes": getattr(m, "likes", 0) or 0,
+                    "lastModified": str(getattr(m, "last_modified", "") or ""),
+                    "tags": list(getattr(m, "tags", []) or []),
+                    "pipeline": getattr(m, "pipeline_tag", "") or "",
+                }
+            )
 
         with _discovery_lock:
             _discovery_cache[cache_key] = {"ts": time.time(), "data": results}
@@ -1001,10 +1088,11 @@ _install_lock = threading.Lock()
 # ─ Input limits & defaults ────────────────────────────────────────────────────
 MAX_PROMPT_TOKENS = 8192  # reject comparison prompts larger than this
 DEFAULT_INFERENCE_TIMEOUT = 300  # seconds; overridable per-request
-MAX_INFERENCE_TIMEOUT = 1800     # hard ceiling (30 min for reasoning models)
+MAX_INFERENCE_TIMEOUT = 1800  # hard ceiling (30 min for reasoning models)
 
 
 # ─ Rate limiting ──────────────────────────────────────────────────────────────
+
 
 class _RateLimiter:
     """Simple per-IP sliding-window rate limiter.  Thread-safe."""
@@ -1066,17 +1154,21 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     # Model directories: env var > common locations > home-based > project-local
     # Deduplicate via resolved (canonical) paths to avoid scanning the same dir twice.
-    model_dirs = list({
-        str(Path(d).resolve()): d for d in [
-            os.environ.get("ZENAI_MODEL_DIR", ""),
-            os.environ.get("SWARM_MODELS_DIR", ""),
-            "C:\\Ai\\Models",
-            "C:\\AI\\Models",
-            str(Path.home() / "AI" / "Models"),
-            str(Path.home() / "Ai" / "Models"),
-            str(Path(__file__).resolve().parent / "models"),
-        ] if d and Path(d).is_dir()
-    }.values()) or [str(Path.home() / "AI" / "Models")]
+    model_dirs = list(
+        {
+            str(Path(d).resolve()): d
+            for d in [
+                os.environ.get("ZENAI_MODEL_DIR", ""),
+                os.environ.get("SWARM_MODELS_DIR", ""),
+                "C:\\Ai\\Models",
+                "C:\\AI\\Models",
+                str(Path.home() / "AI" / "Models"),
+                str(Path.home() / "Ai" / "Models"),
+                str(Path(__file__).resolve().parent / "models"),
+            ]
+            if d and Path(d).is_dir()
+        }.values()
+    ) or [str(Path.home() / "AI" / "Models")]
 
     # ── CORS preflight ────────────────────────────────────────────────────────
     def do_OPTIONS(self) -> None:
@@ -1093,15 +1185,26 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         elif self.path == "/__health":
             self._send_json(200, {"ok": True, "ts": time.time()})
         elif self.path == "/__build-status":
-            self._send_json(200, _native_build_status_fn() if callable(_native_build_status_fn) else dict(_native_build_status_fn))
+            self._send_json(
+                200,
+                _native_build_status_fn()
+                if callable(_native_build_status_fn)
+                else dict(_native_build_status_fn),
+            )
         elif self.path == "/__config":
-            self._send_json(200, {
-                "vk_devices": os.environ.get("GGML_VK_VISIBLE_DEVICES", "0"),
-                "default_inference_timeout": DEFAULT_INFERENCE_TIMEOUT,
-                "max_inference_timeout": MAX_INFERENCE_TIMEOUT,
-                "max_prompt_tokens": MAX_PROMPT_TOKENS,
-                "rate_limit": {"max_requests": _rate_limiter._max, "window_sec": _rate_limiter._window},
-            })
+            self._send_json(
+                200,
+                {
+                    "vk_devices": os.environ.get("GGML_VK_VISIBLE_DEVICES", "0"),
+                    "default_inference_timeout": DEFAULT_INFERENCE_TIMEOUT,
+                    "max_inference_timeout": MAX_INFERENCE_TIMEOUT,
+                    "max_prompt_tokens": MAX_PROMPT_TOKENS,
+                    "rate_limit": {
+                        "max_requests": _rate_limiter._max,
+                        "window_sec": _rate_limiter._window,
+                    },
+                },
+            )
         elif self.path.startswith("/__discover-models"):
             self._handle_discover_models()
         elif self.path.startswith("/__scout"):
@@ -1205,11 +1308,14 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         if self.path in ("/__comparison/mixed", "/__comparison/stream", "/__chat"):
             if not _rate_limiter.allow(self._client_ip()):
                 remaining = _rate_limiter.remaining(self._client_ip())
-                self._send_json(429, {
-                    "error": "Too many requests. Please wait a moment.",
-                    "retry_after": 60,
-                    "remaining": remaining,
-                })
+                self._send_json(
+                    429,
+                    {
+                        "error": "Too many requests. Please wait a moment.",
+                        "retry_after": 60,
+                        "remaining": remaining,
+                    },
+                )
                 return
 
         if self.path == "/__comparison/mixed":
@@ -1370,19 +1476,21 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             # ── Input validation ──────────────────────────────────────────
             # Reject oversized prompts (DoS prevention)
             if count_tokens(prompt) > MAX_PROMPT_TOKENS:
-                self._send_json(400, {
-                    "error": f"Prompt too large (>{MAX_PROMPT_TOKENS} tokens). Please shorten it."
-                })
+                self._send_json(
+                    400,
+                    {
+                        "error": f"Prompt too large (>{MAX_PROMPT_TOKENS} tokens). Please shorten it."
+                    },
+                )
                 return
 
             # Validate all model paths are inside configured model_dirs
-            safe_models = [
-                p for p in local_models
-                if _is_safe_model_path(p, self.model_dirs)
-            ]
+            safe_models = [p for p in local_models if _is_safe_model_path(p, self.model_dirs)]
             if len(safe_models) != len(local_models):
                 rejected = len(local_models) - len(safe_models)
-                print(f"[compare] WARN rejected {rejected} model path(s) outside model_dirs")  # xray: ignore[PY-004]
+                print(
+                    f"[compare] WARN rejected {rejected} model path(s) outside model_dirs"
+                )  # xray: ignore[PY-004]
 
             # Clamp inference timeout to safe range
             req_timeout = min(
@@ -1396,7 +1504,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 "top_p": float(data.get("top_p", 0.95)),
                 "repeat_penalty": float(data.get("repeat_penalty", 1.1)),
                 "inference_timeout": req_timeout,
-                "performance_profile": _normalize_perf_profile(data.get("performance_profile", "balanced")),
+                "performance_profile": _normalize_perf_profile(
+                    data.get("performance_profile", "balanced")
+                ),
             }
             responses = self._run_local_comparisons(prompt, system_prompt, safe_models, params)
 
@@ -1436,15 +1546,10 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             system_prompt = data.get("system_prompt", "You are a helpful assistant.")
 
             if count_tokens(prompt) > MAX_PROMPT_TOKENS:
-                self._send_json(400, {
-                    "error": f"Prompt too large (>{MAX_PROMPT_TOKENS} tokens)."
-                })
+                self._send_json(400, {"error": f"Prompt too large (>{MAX_PROMPT_TOKENS} tokens)."})
                 return
 
-            safe_models = [
-                p for p in local_models
-                if _is_safe_model_path(p, self.model_dirs)
-            ]
+            safe_models = [p for p in local_models if _is_safe_model_path(p, self.model_dirs)]
 
             req_timeout = min(
                 max(10, int(data.get("inference_timeout", DEFAULT_INFERENCE_TIMEOUT))),
@@ -1457,7 +1562,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 "top_p": float(data.get("top_p", 0.95)),
                 "repeat_penalty": float(data.get("repeat_penalty", 1.1)),
                 "inference_timeout": req_timeout,
-                "performance_profile": _normalize_perf_profile(data.get("performance_profile", "balanced")),
+                "performance_profile": _normalize_perf_profile(
+                    data.get("performance_profile", "balanced")
+                ),
             }
 
             # Send SSE headers
@@ -1479,12 +1586,12 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     self.wfile.flush()
                 except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
                     _client_disconnected = True
-                    print("[SSE] Client disconnected, suppressing further events", flush=True)  # xray: ignore[PY-004]
+                    print(
+                        "[SSE] Client disconnected, suppressing further events", flush=True
+                    )  # xray: ignore[PY-004]
 
             # Stream model inference one-by-one
-            try:
-                import llama_cpp
-            except ImportError:  # xray: ignore[QUAL-002]
+            if not _llama_cpp_installed():
                 _sse("error", {"error": "llama-cpp-python not installed"})
                 _sse("done", {})
                 return
@@ -1498,7 +1605,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             inference_timeout = params["inference_timeout"]
             perf_profile = params.get("performance_profile", "balanced")
             total_models = len(safe_models)
-            max_workers, threads_per_model = _compute_parallel_plan(safe_models, n_ctx, perf_profile)
+            max_workers, threads_per_model = _compute_parallel_plan(
+                safe_models, n_ctx, perf_profile
+            )
 
             # Dispatch inference (load+infer inside worker thread) in parallel
             # stream=False lets llama.cpp run the entire C++ compute while
@@ -1514,15 +1623,21 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             # Tell the frontend all models are now generating
             for idx, path in enumerate(safe_models):
                 model_name = os.path.basename(path).replace(".gguf", "")
-                _sse("model_start", {
-                    "model": model_name, "model_index": idx,
-                    "total_models": total_models,
-                })
+                _sse(
+                    "model_start",
+                    {
+                        "model": model_name,
+                        "model_index": idx,
+                        "total_models": total_models,
+                    },
+                )
 
             def _thread_infer(model_idx: int, path: str) -> dict:
                 """Run inference on a pre-loaded model with stream=False."""
                 model_name = os.path.basename(path).replace(".gguf", "")
-                model_size_mb = round(os.path.getsize(path) / (1024 * 1024)) if os.path.exists(path) else 0
+                model_size_mb = (
+                    round(os.path.getsize(path) / (1024 * 1024)) if os.path.exists(path) else 0
+                )
                 model_n_ctx = _effective_n_ctx_for_path(path, n_ctx, perf_profile)
                 n_batch = _choose_n_batch(model_size_mb, perf_profile)
                 llm = _get_or_load_model(
@@ -1535,8 +1650,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 t0 = time.time()
                 ram_before = 0
                 try:
-                    if HAS_PSUTIL:
-                        ram_before = proc.memory_info().rss // (1024 * 1024) if proc else 0
+                    ram_before = proc.memory_info().rss // (1024 * 1024)
                 except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
                     pass
 
@@ -1564,8 +1678,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
                     ram_after = 0
                     try:
-                        if HAS_PSUTIL:
-                            ram_after = proc.memory_info().rss // (1024 * 1024) if proc else 0
+                        ram_after = proc.memory_info().rss // (1024 * 1024)
                     except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
                         pass
                     ram_delta = max(0, ram_after - ram_before)
@@ -1574,7 +1687,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     efficiency = round(tps / model_size_gb, 2) if model_size_gb > 0 else 0
 
                     result = {
-                        "model": model_name, "model_path": path, "path": path,
+                        "model": model_name,
+                        "model_path": path,
+                        "path": path,
                         "response": response_text,
                         "time_ms": round(elapsed_ms, 1),
                         "tokens": completion_tokens,
@@ -1587,27 +1702,36 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         "efficiency": efficiency,
                         "response_chars": len(response_text),
                     }
-                    print(f"  [model-{model_idx}] {model_name} done - {completion_tokens} tok, {tps:.1f} t/s, eff={efficiency:.1f} t/s/GB, {elapsed_ms/1000:.1f}s", flush=True)  # xray: ignore[PY-004]
+                    print(
+                        f"  [model-{model_idx}] {model_name} done - {completion_tokens} tok, {tps:.1f} t/s, eff={efficiency:.1f} t/s/GB, {elapsed_ms / 1000:.1f}s",
+                        flush=True,
+                    )  # xray: ignore[PY-004]
                     return result
                 except Exception as exc:
                     elapsed_ms = (time.time() - t0) * 1000
                     result = {
-                        "model": model_name, "model_path": path, "path": path,
+                        "model": model_name,
+                        "model_path": path,
+                        "path": path,
                         "response": f"ERROR: {exc}",
                         "error": str(exc),
                         "time_ms": round(elapsed_ms, 1),
-                        "tokens": 0, "tokens_per_sec": 0,
-                        "quality_score": 0, "ttft_ms": 0, "ram_delta_mb": 0,
-                        "model_size_mb": model_size_mb, "efficiency": 0,
+                        "tokens": 0,
+                        "tokens_per_sec": 0,
+                        "quality_score": 0,
+                        "ttft_ms": 0,
+                        "ram_delta_mb": 0,
+                        "model_size_mb": model_size_mb,
+                        "efficiency": 0,
                         "response_chars": 0,
                     }
-                    print(f"  [model-{model_idx}] {model_name} ERROR: {exc}", flush=True)  # xray: ignore[PY-004]
+                    print(
+                        f"  [model-{model_idx}] {model_name} ERROR: {exc}", flush=True
+                    )  # xray: ignore[PY-004]
                     return result
 
             # Launch all models via ThreadPoolExecutor
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=max_workers
-            ) as pool:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
                 futures = {
                     pool.submit(_thread_infer, idx, path): idx
                     for idx, path in enumerate(safe_models)
@@ -1616,47 +1740,50 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 # As each model completes, send its result immediately via SSE.
                 # Use inference_timeout so a hung model doesn't block forever.
                 try:
-                    for fut in concurrent.futures.as_completed(
-                        futures, timeout=inference_timeout
-                    ):
+                    for fut in concurrent.futures.as_completed(futures, timeout=inference_timeout):
                         try:
                             result = fut.result()
                         except Exception as exc:
                             idx = futures[fut]
-                            model_name = os.path.basename(
-                                safe_models[idx]
-                            ).replace(".gguf", "")
+                            model_name = os.path.basename(safe_models[idx]).replace(".gguf", "")
                             result = {
                                 "model": model_name,
                                 "model_path": safe_models[idx],
                                 "path": safe_models[idx],
                                 "response": f"\u274c Thread error: {exc}",
                                 "error": str(exc),
-                                "time_ms": 0, "tokens": 0,
-                                "tokens_per_sec": 0, "quality_score": 0,
-                                "ttft_ms": 0, "ram_delta_mb": 0,
-                                "model_size_mb": 0, "efficiency": 0,
+                                "time_ms": 0,
+                                "tokens": 0,
+                                "tokens_per_sec": 0,
+                                "quality_score": 0,
+                                "ttft_ms": 0,
+                                "ram_delta_mb": 0,
+                                "model_size_mb": 0,
+                                "efficiency": 0,
                                 "response_chars": 0,
                             }
-                            print(f"  [model-{idx}] {model_name} THREAD ERROR: {exc}", flush=True)  # xray: ignore[PY-004]
+                            print(
+                                f"  [model-{idx}] {model_name} THREAD ERROR: {exc}", flush=True
+                            )  # xray: ignore[PY-004]
 
                         responses.append(result)
                         idx = futures[fut]
-                        _sse("token", {
-                            "model": result["model"],
-                            "model_index": idx,
-                            "token": result.get("response", ""),
-                            "token_count": result.get("tokens", 0),
-                            "elapsed_ms": round(result.get("time_ms", 0)),
-                        })
+                        _sse(
+                            "token",
+                            {
+                                "model": result["model"],
+                                "model_index": idx,
+                                "token": result.get("response", ""),
+                                "token_count": result.get("tokens", 0),
+                                "elapsed_ms": round(result.get("time_ms", 0)),
+                            },
+                        )
                         _sse("model_done", {**result, "model_index": idx})
                 except concurrent.futures.TimeoutError:
                     # Some models exceeded inference_timeout
                     for fut, idx in futures.items():
                         if not fut.done():
-                            model_name = os.path.basename(
-                                safe_models[idx]
-                            ).replace(".gguf", "")
+                            model_name = os.path.basename(safe_models[idx]).replace(".gguf", "")
                             fut.cancel()
                             timeout_result = {
                                 "model": model_name,
@@ -1665,17 +1792,27 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                                 "response": f"\u23f1 Inference timed out after {inference_timeout}s",
                                 "error": "timeout",
                                 "time_ms": round(inference_timeout * 1000),
-                                "tokens": 0, "tokens_per_sec": 0,
-                                "quality_score": 0, "ttft_ms": 0,
-                                "ram_delta_mb": 0, "model_size_mb": 0,
-                                "efficiency": 0, "response_chars": 0,
+                                "tokens": 0,
+                                "tokens_per_sec": 0,
+                                "quality_score": 0,
+                                "ttft_ms": 0,
+                                "ram_delta_mb": 0,
+                                "model_size_mb": 0,
+                                "efficiency": 0,
+                                "response_chars": 0,
                             }
                             responses.append(timeout_result)
                             _sse("model_done", {**timeout_result, "model_index": idx})
-                            print(f"  [model-{idx}] {model_name} TIMED OUT after {inference_timeout}s", flush=True)  # xray: ignore[PY-004]
+                            print(
+                                f"  [model-{idx}] {model_name} TIMED OUT after {inference_timeout}s",
+                                flush=True,
+                            )  # xray: ignore[PY-004]
 
             dispatch_wall = time.time() - _dispatch_t0
-            print(f"[compare] All {total_models} models done in {dispatch_wall:.1f}s wall-clock", flush=True)  # xray: ignore[PY-004]
+            print(
+                f"[compare] All {total_models} models done in {dispatch_wall:.1f}s wall-clock",
+                flush=True,
+            )  # xray: ignore[PY-004]
 
             # Restore original model order
             responses.sort(
@@ -1701,13 +1838,16 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 _sse("judge_done", {"responses": responses})
 
             # Final done event
-            _sse("done", {
-                "prompt": prompt,
-                "models_tested": len(safe_models),
-                "responses": responses,
-                "judge_model": judge_model,
-                "timestamp": time.time(),
-            })
+            _sse(
+                "done",
+                {
+                    "prompt": prompt,
+                    "models_tested": len(safe_models),
+                    "responses": responses,
+                    "judge_model": judge_model,
+                    "timestamp": time.time(),
+                },
+            )
         except Exception as e:
             try:
                 line = f"event: error\ndata: {json.dumps({'error': str(e)})}\n\n"
@@ -1734,9 +1874,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         perf_profile = params.get("performance_profile", "balanced")
         max_workers, threads_per_model = _compute_parallel_plan(model_paths, n_ctx, perf_profile)
 
-        try:
-            import llama_cpp
-        except ImportError:  # xray: ignore[QUAL-002]
+        if not _llama_cpp_installed():
             return [
                 {
                     "model": os.path.basename(p).replace(".gguf", ""),
@@ -1756,18 +1894,16 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
         def _run_one(path: str) -> dict:
             model_name = os.path.basename(path).replace(".gguf", "")
-            model_size_mb = round(os.path.getsize(path) / (1024 * 1024)) if os.path.exists(path) else 0
+            model_size_mb = (
+                round(os.path.getsize(path) / (1024 * 1024)) if os.path.exists(path) else 0
+            )
             model_n_ctx = _effective_n_ctx_for_path(path, n_ctx, perf_profile)
             print(  # xray: ignore[PY-004]
                 f"[compare] START {model_name}  ctx={model_n_ctx}  max_tokens={max_tokens}  temp={temperature}"
             )
             t0 = time.time()
             n_batch = _choose_n_batch(model_size_mb, perf_profile)
-            ram_before = (
-                (proc.memory_info().rss // (1024 * 1024))
-                if (HAS_PSUTIL and proc is not None)
-                else 0  # type: ignore[union-attr]
-            )
+            ram_before = proc.memory_info().rss // (1024 * 1024)
             try:
                 llm = _get_or_load_model(
                     path,
@@ -1794,11 +1930,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 tps = completion_tokens / (elapsed_ms / 1000) if elapsed_ms > 0 else 0
                 ttft_ms = elapsed_ms / max(completion_tokens, 1)
 
-                ram_after = (
-                    (proc.memory_info().rss // (1024 * 1024))
-                    if (HAS_PSUTIL and proc is not None)
-                    else 0  # type: ignore[union-attr]
-                )
+                ram_after = proc.memory_info().rss // (1024 * 1024)
                 ram_delta = max(0, ram_after - ram_before)
 
                 model_size_gb = model_size_mb / 1024 if model_size_mb else 0
@@ -1849,44 +1981,63 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             f"(profile={perf_profile}, workers={max_workers}, threads/model={threads_per_model})...",
             flush=True,
         )
-        with concurrent.futures.ThreadPoolExecutor(
-            max_workers=max_workers
-        ) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
             futures = {pool.submit(_run_one, p): p for p in model_paths}
             results = []
             try:
-                for fut in concurrent.futures.as_completed(
-                    futures, timeout=inference_timeout
-                ):
+                for fut in concurrent.futures.as_completed(futures, timeout=inference_timeout):
                     try:
                         results.append(fut.result())
                     except Exception as exc:
                         p = futures[fut]
                         model_name = os.path.basename(p).replace(".gguf", "")
-                        print(f"[compare] THREAD ERROR {model_name}: {exc}", flush=True)  # xray: ignore[PY-004]
-                        results.append({
-                            "model": model_name, "model_path": p, "path": p,
-                            "response": f"\u274c Thread error: {exc}",
-                            "error": str(exc),
-                            "time_ms": 0, "tokens": 0, "tokens_per_sec": 0,
-                            "quality_score": 0, "ttft_ms": 0, "ram_delta_mb": 0,
-                            "model_size_mb": 0, "efficiency": 0, "response_chars": 0,
-                        })
+                        print(
+                            f"[compare] THREAD ERROR {model_name}: {exc}", flush=True
+                        )  # xray: ignore[PY-004]
+                        results.append(
+                            {
+                                "model": model_name,
+                                "model_path": p,
+                                "path": p,
+                                "response": f"\u274c Thread error: {exc}",
+                                "error": str(exc),
+                                "time_ms": 0,
+                                "tokens": 0,
+                                "tokens_per_sec": 0,
+                                "quality_score": 0,
+                                "ttft_ms": 0,
+                                "ram_delta_mb": 0,
+                                "model_size_mb": 0,
+                                "efficiency": 0,
+                                "response_chars": 0,
+                            }
+                        )
             except concurrent.futures.TimeoutError:
                 for fut, p in futures.items():
                     if not fut.done():
                         model_name = os.path.basename(p).replace(".gguf", "")
                         fut.cancel()
-                        print(f"[compare] TIMEOUT {model_name} after {inference_timeout}s", flush=True)  # xray: ignore[PY-004]
-                        results.append({
-                            "model": model_name, "model_path": p, "path": p,
-                            "response": f"\u23f1 Inference timed out after {inference_timeout}s",
-                            "error": "timeout",
-                            "time_ms": round(inference_timeout * 1000),
-                            "tokens": 0, "tokens_per_sec": 0, "quality_score": 0,
-                            "ttft_ms": 0, "ram_delta_mb": 0,
-                            "model_size_mb": 0, "efficiency": 0, "response_chars": 0,
-                        })
+                        print(
+                            f"[compare] TIMEOUT {model_name} after {inference_timeout}s", flush=True
+                        )  # xray: ignore[PY-004]
+                        results.append(
+                            {
+                                "model": model_name,
+                                "model_path": p,
+                                "path": p,
+                                "response": f"\u23f1 Inference timed out after {inference_timeout}s",
+                                "error": "timeout",
+                                "time_ms": round(inference_timeout * 1000),
+                                "tokens": 0,
+                                "tokens_per_sec": 0,
+                                "quality_score": 0,
+                                "ttft_ms": 0,
+                                "ram_delta_mb": 0,
+                                "model_size_mb": 0,
+                                "efficiency": 0,
+                                "response_chars": 0,
+                            }
+                        )
 
         # Restore original model order
         path_order = {p: i for i, p in enumerate(model_paths)}
@@ -1900,9 +2051,13 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             # for scoring. A 135M model can't judge a 9B model's output.
             # Exclude non-text models (mmproj, embedding) by name.
             candidates = [
-                p for p in local_models
+                p
+                for p in local_models
                 if os.path.exists(p)
-                and not any(skip in os.path.basename(p).lower() for skip in ("mmproj", "embed", "ggml-model"))
+                and not any(
+                    skip in os.path.basename(p).lower()
+                    for skip in ("mmproj", "embed", "ggml-model")
+                )
             ]
             if not candidates:
                 candidates = local_models
@@ -1938,9 +2093,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
           - E3: Multi-judge consensus (pass list of paths)
           - E4: Reference-guided judging (optional reference_answer)
         """
-        try:
-            import llama_cpp
-        except ImportError:  # xray: ignore[QUAL-002]
+        if not _llama_cpp_installed():
             return responses
 
         # Normalise judge_path to list for multi-judge support (E3)
@@ -1958,7 +2111,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 try:
                     llm = _get_or_load_model(jp, min(params.get("n_ctx", 4096), 8192))
                 except Exception as load_err:
-                    print(f"[judge] WARN cannot load {judge_name}: {load_err}")  # xray: ignore[PY-004]
+                    print(
+                        f"[judge] WARN cannot load {judge_name}: {load_err}"
+                    )  # xray: ignore[PY-004]
                     continue
 
                 # Build user message — inject reference answer when provided (E4)
@@ -1996,9 +2151,15 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         # content only: the score parser would read numbers out of a judge's reasoning
                         raw = answer_text(_jmsg, where=f"judge {judge_name}")
                         if not raw:
-                            print(f"[judge] WARN empty response from {judge_name} for {r['model']}", flush=True)  # xray: ignore[PY-004]
+                            print(
+                                f"[judge] WARN empty response from {judge_name} for {r['model']}",
+                                flush=True,
+                            )  # xray: ignore[PY-004]
                         else:
-                            print(f"[judge] raw ({judge_name}, len={len(raw)}): {raw[:200]}", flush=True)  # xray: ignore[PY-004]
+                            print(
+                                f"[judge] raw ({judge_name}, len={len(raw)}): {raw[:200]}",
+                                flush=True,
+                            )  # xray: ignore[PY-004]
                         jd = extract_judge_scores(raw)
                         score = float(jd.get("overall", 0))
                         jd["judge_model"] = judge_name
@@ -2007,7 +2168,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         break
                     except Exception as je:
                         print(  # xray: ignore[PY-004]
-                            f"[judge] WARN attempt {attempt+1} "
+                            f"[judge] WARN attempt {attempt + 1} "
                             f"failed for {r['model']} ({judge_name}): {je}"
                         )
 
@@ -2027,8 +2188,10 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 r["judge_score"] = avg_score
                 r["quality_score"] = avg_score
                 r["judge_detail"] = detail
-                print(f"[judge] OK {r['model']}  score={avg_score:.1f}"  # xray: ignore[PY-004]
-                      + (f" ({len(all_judge_scores)} judges)" if len(all_judge_scores) > 1 else ""))
+                print(
+                    f"[judge] OK {r['model']}  score={avg_score:.1f}"  # xray: ignore[PY-004]
+                    + (f" ({len(all_judge_scores)} judges)" if len(all_judge_scores) > 1 else "")
+                )
             else:
                 r["judge_score"] = 0
                 r["quality_score"] = 0
@@ -2068,22 +2231,33 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     reply = "[no answer from the model: empty, or reasoning only (thinking budget ran out)]"
             else:
                 # Fallback: direct llama_cpp if zen_core_libs unavailable
-                import llama_cpp
                 llm = _get_or_load_model(model_path, 4096)
-                full_messages = _build_messages(system, messages[0]["content"] if messages else "", model_path) if len(messages) <= 1 else [{"role": "system", "content": system}] + messages
+                full_messages = (
+                    _build_messages(system, messages[0]["content"] if messages else "", model_path)
+                    if len(messages) <= 1
+                    else [{"role": "system", "content": system}] + messages
+                )
                 try:
                     out = llm.create_chat_completion(
-                        full_messages, max_tokens=max_tokens, temperature=temperature, stream=False,
+                        full_messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        stream=False,
                     )
                 except ValueError:  # xray: ignore[QUAL-002]
                     if full_messages and full_messages[0].get("role") == "system":
                         sys_text = full_messages.pop(0)["content"]
                         if full_messages and full_messages[0].get("role") == "user":
-                            full_messages[0]["content"] = sys_text + "\n\n" + full_messages[0]["content"]
+                            full_messages[0]["content"] = (
+                                sys_text + "\n\n" + full_messages[0]["content"]
+                            )
                         else:
                             full_messages.insert(0, {"role": "user", "content": sys_text})
                     out = llm.create_chat_completion(
-                        full_messages, max_tokens=max_tokens, temperature=temperature, stream=False,
+                        full_messages,
+                        max_tokens=max_tokens,
+                        temperature=temperature,
+                        stream=False,
                     )
                 _cmsg = out["choices"][0]["message"]
                 reply = _response_text(_cmsg, "chat")
@@ -2114,11 +2288,10 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         version = qs.get("version", [None])[0]
         alias = qs.get("alias", [None])[0]
         if name and (version or alias):
-            p = zen_eval.load_prompt(
-                name, version=int(version) if version else None, alias=alias
-            )
+            p = zen_eval.load_prompt(name, version=int(version) if version else None, alias=alias)
             if p:
                 from dataclasses import asdict
+
                 self._send_json(200, asdict(p))
             else:
                 self._send_json(404, {"error": "Prompt not found"})
@@ -2141,6 +2314,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             commit_msg=data.get("commit_msg", ""),
         )
         from dataclasses import asdict
+
         self._send_json(201, asdict(p))
 
     def _handle_prompt_alias(self, data: dict) -> None:
@@ -2199,9 +2373,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         if fid is None or human_score is None:
             self._send_json(400, {"error": "id and human_score required"})
             return
-        ok = zen_eval.update_human_score(
-            int(fid), float(human_score), data.get("feedback", "")
-        )
+        ok = zen_eval.update_human_score(int(fid), float(human_score), data.get("feedback", ""))
         self._send_json(200 if ok else 404, {"ok": ok})
 
     def _handle_judge_conversation(self, data: dict) -> None:
@@ -2211,7 +2383,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "At least 2 turns required"})
             return
 
-        conv_id = data.get("conversation_id", f"conv_{int(time.time()*1000)}")
+        conv_id = data.get("conversation_id", f"conv_{int(time.time() * 1000)}")
         model_name = data.get("model_name", "unknown")
         judges = data.get("judges", ["UserFrustration", "KnowledgeRetention"])
 
@@ -2233,6 +2405,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
         results = {}
         from dataclasses import asdict
+
         if "UserFrustration" in judges:
             results["UserFrustration"] = asdict(zen_eval.judge_user_frustration(ctx))
         if "KnowledgeRetention" in judges:
@@ -2268,6 +2441,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         ]
 
         from dataclasses import asdict
+
         results = {}
 
         judges = data.get("judges", ["ToolCallCorrectness", "ToolCallEfficiency"])
@@ -2300,11 +2474,15 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "name, strategy, and models required"})
             return
         if strategy not in ("round_robin", "weighted", "fallback", "ab_test"):
-            self._send_json(400, {"error": "strategy must be: round_robin, weighted, fallback, ab_test"})
+            self._send_json(
+                400, {"error": "strategy must be: round_robin, weighted, fallback, ab_test"}
+            )
             return
         gw = zen_eval.get_gateway()
         route = zen_eval.GatewayRoute(
-            name=name, strategy=strategy, models=models,
+            name=name,
+            strategy=strategy,
+            models=models,
             config=data.get("config", {}),
             enabled=data.get("enabled", True),
         )
@@ -2343,12 +2521,16 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         except (ValueError, TypeError):
             limit = 20
         results = _scout_hf_trending(category, limit)
-        self._send_json(200, {
-            "models": results,
-            "category": category,
-            "categories": {k: {"icon": v["icon"], "desc": v["desc"]}
-                          for k, v in _TOOL_CATEGORIES.items()},
-        })
+        self._send_json(
+            200,
+            {
+                "models": results,
+                "category": category,
+                "categories": {
+                    k: {"icon": v["icon"], "desc": v["desc"]} for k, v in _TOOL_CATEGORIES.items()
+                },
+            },
+        )
 
     def _handle_tool_ecosystem(self) -> None:
         """GET /__tool-ecosystem — Discover AI tool categories with top models."""
@@ -2384,6 +2566,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
     def _handle_skill_lab_upload(self, data: dict) -> None:
         """POST /__skill-lab/upload — Upload skill as base64-encoded zip or raw files."""
         import base64
+
         zip_b64 = data.get("zip_base64", "")
         raw_files = data.get("files", {})
 
@@ -2452,10 +2635,13 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             session["scenarios"] = analysis.get("scenarios", [])
             session["evals"] = analysis.get("evals", [])
             session["status"] = "analyzed"
-            self._send_json(200, {
-                "scenarios": session["scenarios"],
-                "evals": session["evals"],
-            })
+            self._send_json(
+                200,
+                {
+                    "scenarios": session["scenarios"],
+                    "evals": session["evals"],
+                },
+            )
         except Exception as e:
             print(f"[skill-lab] Analysis error: {e}", flush=True)  # xray: ignore[PY-004]
             self._send_json(500, {"error": "Analysis failed. Check model availability."})
@@ -2492,7 +2678,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
         model_path = data.get("model_path", "")
         gemini_api_key = data.get("gemini_api_key", "")
-        max_rounds = min(max(1, int(data.get("max_rounds", 10))), skill_optimizer.MAX_OPTIMIZATION_ROUNDS)
+        max_rounds = min(
+            max(1, int(data.get("max_rounds", 10))), skill_optimizer.MAX_OPTIMIZATION_ROUNDS
+        )
         patience = max(0, int(data.get("patience", 0)))
 
         if model_path and not _is_safe_model_path(model_path, self.model_dirs):
@@ -2519,21 +2707,25 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     session["sse_events"].append(event)
                     # Track experiments for status polling
                     if event["type"] == "baseline":
-                        session["experiments"].append({
-                            "experiment_id": 0,
-                            "pass_rate": event["data"].get("score", 0),
-                            "status": "baseline",
-                            "per_eval": event["data"].get("per_eval", []),
-                        })
+                        session["experiments"].append(
+                            {
+                                "experiment_id": 0,
+                                "pass_rate": event["data"].get("score", 0),
+                                "status": "baseline",
+                                "per_eval": event["data"].get("per_eval", []),
+                            }
+                        )
                     elif event["type"] == "experiment_result":
-                        session["experiments"].append({
-                            "experiment_id": event["data"].get("round", 0),
-                            "pass_rate": event["data"].get("score_after", 0),
-                            "status": event["data"].get("status", ""),
-                            "per_eval": event["data"].get("per_eval", []),
-                            "description": event["data"].get("description", ""),
-                            "strategy": event["data"].get("strategy_type", ""),
-                        })
+                        session["experiments"].append(
+                            {
+                                "experiment_id": event["data"].get("round", 0),
+                                "pass_rate": event["data"].get("score_after", 0),
+                                "status": event["data"].get("status", ""),
+                                "per_eval": event["data"].get("per_eval", []),
+                                "description": event["data"].get("description", ""),
+                                "strategy": event["data"].get("strategy_type", ""),
+                            }
+                        )
                     elif event["type"] == "complete":
                         d = event["data"]
                         ml = d.get("mutation_log", [])
@@ -2639,7 +2831,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         _disconnected = True
                         break
 
-                if session.get("status") in ("complete", "error", "stopped") and sent_index >= len(events):
+                if session.get("status") in ("complete", "error", "stopped") and sent_index >= len(
+                    events
+                ):
                     break
 
                 if not _disconnected:
@@ -2650,7 +2844,6 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     def _handle_skill_lab_download(self) -> None:
         """GET /__skill-lab/download/{session_id} — Download improved skill as zip."""
-        import base64
         parts = self.path.split("/")
         if len(parts) < 4:
             self._send_json(400, {"error": "Invalid path"})
@@ -2666,6 +2859,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
         import io
         import zipfile
+
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for filename, content in session["skill_files"].items():
@@ -2675,9 +2869,10 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     zf.writestr(filename, content)
             # Add changelog
             if session.get("final_result"):
-                zf.writestr("CHANGELOG.json", json.dumps(
-                    session["final_result"].get("changelog", []), indent=2
-                ))
+                zf.writestr(
+                    "CHANGELOG.json",
+                    json.dumps(session["final_result"].get("changelog", []), indent=2),
+                )
         buf.seek(0)
         body = buf.read()
 
@@ -2703,12 +2898,15 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         if not session:
             self._send_json(404, {"error": "Session not found"})
             return
-        self._send_json(200, {
-            "status": session.get("status", "unknown"),
-            "experiments": session.get("experiments", []),
-            "error": session.get("error"),
-            "final_result": session.get("final_result"),
-        })
+        self._send_json(
+            200,
+            {
+                "status": session.get("status", "unknown"),
+                "experiments": session.get("experiments", []),
+                "error": session.get("error"),
+                "final_result": session.get("final_result"),
+            },
+        )
 
     def _cors_headers(self) -> None:
         origin = self.headers.get("Origin", "")
@@ -2737,7 +2935,9 @@ class ComparatorHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         msg = format % args
-        if any(k in msg for k in ("ConnectionAbortedError", "BrokenPipeError", "ConnectionResetError")):
+        if any(
+            k in msg for k in ("ConnectionAbortedError", "BrokenPipeError", "ConnectionResetError")
+        ):
             return  # Silently ignore client-disconnect noise
         print(f"[{self.log_date_time_string()}] {msg}")  # xray: ignore[PY-004]
 
@@ -2758,9 +2958,12 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
         if model.lower().startswith("http"):  # nosec B310 — URL validated below
             # Validate URL for SSRF prevention
             if not validate_download_url(model):
-                _upd(state="error", progress=0,
-                     message="Download URL not allowed (must be HTTPS from trusted hosts)",
-                     error="URL validation failed")
+                _upd(
+                    state="error",
+                    progress=0,
+                    message="Download URL not allowed (must be HTTPS from trusted hosts)",
+                    error="URL validation failed",
+                )
                 return
             # Direct URL — stream download with progress
             import urllib.request as _ur
@@ -2870,22 +3073,54 @@ def _run_install(job_id: str, pip_cmd: str) -> None:
 # Scours HuggingFace for new high-quality GGUF models and relevant AI tools
 # that could enhance the user's workflow (voice, OCR, formatting, etc.).
 
-_SCOUT_CACHE: dict[str, dict] = {}          # key → {ts, data}
-_SCOUT_TTL = 600                             # 10-minute cache
+_SCOUT_CACHE: dict[str, dict] = {}  # key → {ts, data}
+_SCOUT_TTL = 600  # 10-minute cache
 _scout_lock = threading.Lock()
 
 # Categories of tools the scout searches for
 _TOOL_CATEGORIES = {
-    "voice":     {"search": "whisper speech-to-text voice GGUF", "icon": "🎙️", "desc": "Voice/Speech-to-Text"},
-    "ocr":       {"search": "OCR document extraction GGUF",      "icon": "📷", "desc": "OCR & Document Understanding"},
-    "vision":    {"search": "vision multimodal image GGUF",      "icon": "👁️", "desc": "Vision & Image Understanding"},
-    "embedding": {"search": "embedding sentence-similarity GGUF","icon": "🔗", "desc": "Embeddings & Retrieval"},
-    "code":      {"search": "code generation programming GGUF",  "icon": "💻", "desc": "Code Generation"},
-    "agent":     {"search": "function-calling agent tool-use GGUF","icon":"🤖","desc": "Agents & Tool Use"},
-    "translate": {"search": "translation multilingual GGUF",     "icon": "🌍", "desc": "Translation & Multilingual"},
-    "reasoning": {"search": "reasoning math logic GGUF",         "icon": "🧠", "desc": "Reasoning & Math"},
-    "medical":   {"search": "medical clinical biomedical GGUF",  "icon": "🏥", "desc": "Medical & Clinical"},
-    "small":     {"search": "small tiny efficient edge GGUF",    "icon": "⚡", "desc": "Small & Efficient"},
+    "voice": {
+        "search": "whisper speech-to-text voice GGUF",
+        "icon": "🎙️",
+        "desc": "Voice/Speech-to-Text",
+    },
+    "ocr": {
+        "search": "OCR document extraction GGUF",
+        "icon": "📷",
+        "desc": "OCR & Document Understanding",
+    },
+    "vision": {
+        "search": "vision multimodal image GGUF",
+        "icon": "👁️",
+        "desc": "Vision & Image Understanding",
+    },
+    "embedding": {
+        "search": "embedding sentence-similarity GGUF",
+        "icon": "🔗",
+        "desc": "Embeddings & Retrieval",
+    },
+    "code": {"search": "code generation programming GGUF", "icon": "💻", "desc": "Code Generation"},
+    "agent": {
+        "search": "function-calling agent tool-use GGUF",
+        "icon": "🤖",
+        "desc": "Agents & Tool Use",
+    },
+    "translate": {
+        "search": "translation multilingual GGUF",
+        "icon": "🌍",
+        "desc": "Translation & Multilingual",
+    },
+    "reasoning": {"search": "reasoning math logic GGUF", "icon": "🧠", "desc": "Reasoning & Math"},
+    "medical": {
+        "search": "medical clinical biomedical GGUF",
+        "icon": "🏥",
+        "desc": "Medical & Clinical",
+    },
+    "small": {
+        "search": "small tiny efficient edge GGUF",
+        "icon": "⚡",
+        "desc": "Small & Efficient",
+    },
 }
 
 
@@ -2900,6 +3135,7 @@ def _scout_hf_trending(category: str = "all", limit: int = 20) -> list[dict]:
     results: list[dict] = []
     try:
         from huggingface_hub import HfApi
+
         api = HfApi()
 
         if category != "all" and category in _TOOL_CATEGORIES:
@@ -2907,12 +3143,14 @@ def _scout_hf_trending(category: str = "all", limit: int = 20) -> list[dict]:
         else:
             search_q = "GGUF"
 
-        raw = list(api.list_models(
-            search=search_q,
-            filter="gguf",
-            sort="trendingScore",
-            limit=min(limit, 60),
-        ))
+        raw = list(
+            api.list_models(
+                search=search_q,
+                filter="gguf",
+                sort="trendingScore",
+                limit=min(limit, 60),
+            )
+        )
 
         for m in raw:
             author = (m.id or "").split("/")[0] if "/" in (m.id or "") else ""
@@ -2943,18 +3181,20 @@ def _scout_hf_trending(category: str = "all", limit: int = 20) -> list[dict]:
             if not caps:
                 caps.append("chat")
 
-            results.append({
-                "id": m.id,
-                "author": author,
-                "trusted": author in _TRUSTED_QUANTIZERS,
-                "downloads": downloads,
-                "likes": likes,
-                "lastModified": str(getattr(m, "last_modified", "") or ""),
-                "tags": tags,
-                "pipeline": pipeline,
-                "capabilities": caps,
-                "trending_score": getattr(m, "trending_score", 0) or 0,
-            })
+            results.append(
+                {
+                    "id": m.id,
+                    "author": author,
+                    "trusted": author in _TRUSTED_QUANTIZERS,
+                    "downloads": downloads,
+                    "likes": likes,
+                    "lastModified": str(getattr(m, "last_modified", "") or ""),
+                    "tags": tags,
+                    "pipeline": pipeline,
+                    "capabilities": caps,
+                    "trending_score": getattr(m, "trending_score", 0) or 0,
+                }
+            )
 
         with _scout_lock:
             _SCOUT_CACHE[cache_key] = {"ts": time.time(), "data": results}
@@ -2969,26 +3209,31 @@ def _scout_tool_ecosystem() -> dict:
     ecosystem: dict[str, dict] = {}
     try:
         from huggingface_hub import HfApi
+
         api = HfApi()
 
         for cat_key, cat_info in _TOOL_CATEGORIES.items():
             try:
-                raw = list(api.list_models(
-                    search=cat_info["search"],
-                    filter="gguf",
-                    sort="trendingScore",
-                    limit=5,
-                ))
+                raw = list(
+                    api.list_models(
+                        search=cat_info["search"],
+                        filter="gguf",
+                        sort="trendingScore",
+                        limit=5,
+                    )
+                )
                 models = []
                 for m in raw:
                     author = (m.id or "").split("/")[0] if "/" in (m.id or "") else ""
-                    models.append({
-                        "id": m.id,
-                        "author": author,
-                        "trusted": author in _TRUSTED_QUANTIZERS,
-                        "downloads": getattr(m, "downloads", 0) or 0,
-                        "likes": getattr(m, "likes", 0) or 0,
-                    })
+                    models.append(
+                        {
+                            "id": m.id,
+                            "author": author,
+                            "trusted": author in _TRUSTED_QUANTIZERS,
+                            "downloads": getattr(m, "downloads", 0) or 0,
+                            "likes": getattr(m, "likes", 0) or 0,
+                        }
+                    )
                 ecosystem[cat_key] = {
                     "icon": cat_info["icon"],
                     "desc": cat_info["desc"],
@@ -3014,60 +3259,43 @@ def _kill_zombies_on_port(port: int) -> int:
     """Kill any leftover processes listening on *port*.  Returns count killed."""
     killed = 0
     my_pid = os.getpid()
-    try:
-        import psutil
-        for conn in psutil.net_connections(kind="tcp"):
-            if conn.laddr and conn.laddr.port == port and conn.status == "LISTEN":
-                if conn.pid and conn.pid != my_pid:
-                    try:
-                        proc = psutil.Process(conn.pid)
-                        proc.terminate()
-                        proc.wait(timeout=3)
-                        killed += 1
-                        print(f"[cleanup] Killed zombie PID {conn.pid} on port {port}", flush=True)  # xray: ignore[PY-004]
-                    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired):
-                        pass
-    except ImportError:  # xray: ignore[QUAL-002]
-        # psutil not available — try netstat fallback on Windows
-        if os.name == "nt":
-            import subprocess
-            try:
-                out = subprocess.check_output(
-                    ["netstat", "-ano"], text=True, timeout=5
-                )
-                for line in out.splitlines():
-                    if f":{port}" in line and "LISTENING" in line:
-                        parts = line.split()
-                        pid = int(parts[-1])
-                        if pid != my_pid:
-                            subprocess.run(["taskkill", "/F", "/PID", str(pid)],
-                                           capture_output=True, timeout=5)
-                            killed += 1
-                            print(f"[cleanup] Killed zombie PID {pid} on port {port}", flush=True)  # xray: ignore[PY-004]
-            except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
-                pass
+    for conn in psutil.net_connections(kind="tcp"):
+        if conn.laddr and conn.laddr.port == port and conn.status == "LISTEN":
+            if conn.pid and conn.pid != my_pid:
+                try:
+                    victim = psutil.Process(conn.pid)
+                    victim.terminate()
+                    victim.wait(timeout=3)
+                    killed += 1
+                    print(
+                        f"[cleanup] Killed zombie PID {conn.pid} on port {port}", flush=True
+                    )  # xray: ignore[PY-004]
+                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired):
+                    pass
     return killed
 
 
 def run_server(port: int = 8123) -> None:
     """Start the HTTP server."""
     # Ensure emoji/unicode in log lines don't crash on Windows cp1252 consoles
-    if sys.stdout and hasattr(sys.stdout, 'reconfigure'):
+    if sys.stdout and hasattr(sys.stdout, "reconfigure"):
         try:
-            sys.stdout.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[attr-defined]
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
         except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
             pass
-    if sys.stderr and hasattr(sys.stderr, 'reconfigure'):
+    if sys.stderr and hasattr(sys.stderr, "reconfigure"):
         try:
-            sys.stderr.reconfigure(encoding='utf-8', errors='replace')  # type: ignore[attr-defined]
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
         except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
             pass
 
     # Kill any zombie processes from previous runs
     zombies = _kill_zombies_on_port(port)
     if zombies:
-        print(f"[cleanup] Killed {zombies} zombie process(es) on port {port}", flush=True)  # xray: ignore[PY-004]
-        import time as _t; _t.sleep(0.5)  # let OS release the port
+        print(
+            f"[cleanup] Killed {zombies} zombie process(es) on port {port}", flush=True
+        )  # xray: ignore[PY-004]
+        time.sleep(0.5)  # let OS release the port
 
     # Auto-detect CPU and rebuild llama-cpp-python with native flags if needed
     ensure_native_llama_cpp()
@@ -3096,7 +3324,9 @@ def run_server(port: int = 8123) -> None:
     import signal
 
     def _shutdown(signum, frame):
-        print(f"\n[shutdown] Signal {signum} received, stopping server...", flush=True)  # xray: ignore[PY-004]
+        print(
+            f"\n[shutdown] Signal {signum} received, stopping server...", flush=True
+        )  # xray: ignore[PY-004]
         server.shutdown()
 
     signal.signal(signal.SIGINT, _shutdown)

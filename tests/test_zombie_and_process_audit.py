@@ -36,6 +36,7 @@ def _start_test_server():
     if _server is not None:
         return
     from http.server import HTTPServer
+
     _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
     t = threading.Thread(target=_server.serve_forever, daemon=True)
     t.start()
@@ -50,6 +51,7 @@ def _start_test_server():
 
 # ─── ThreadingHTTPServer daemon_threads ──────────────────────────────────────
 
+
 class TestDaemonThreads:
     """Ensure all server threads are daemon (die with main process)."""
 
@@ -58,104 +60,103 @@ class TestDaemonThreads:
 
     def test_server_class_uses_threading_mixin(self):
         from socketserver import ThreadingMixIn
+
         assert issubclass(cb.ThreadingHTTPServer, ThreadingMixIn)
 
     def test_no_non_daemon_threads_created_by_handler(self):
         """After starting and stopping a test server, all spawned threads are daemon."""
         _start_test_server()
-        non_daemon = [t for t in threading.enumerate()
-                      if t.name != "MainThread" and not t.daemon]
+        non_daemon = [t for t in threading.enumerate() if t.name != "MainThread" and not t.daemon]
         # Only MainThread should be non-daemon
         assert len(non_daemon) == 0, f"Non-daemon threads: {[t.name for t in non_daemon]}"
 
 
 # ─── Download Worker Threads ────────────────────────────────────────────────
 
+
 class TestDownloadWorkerHygiene:
     """Download workers must be daemon threads so they die with the process."""
 
     def test_download_thread_is_daemon(self):
         """The _handle_download code creates daemon=True threads."""
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         # Find the thread creation in _handle_download
         pattern = r"threading\.Thread\(target=_run_download.*?daemon=True"
-        assert re.search(pattern, src, re.DOTALL), \
+        assert re.search(pattern, src, re.DOTALL), (
             "_run_download thread is not created with daemon=True"
+        )
 
     def test_install_thread_is_daemon(self):
         """The _handle_install_llama code creates daemon=True threads."""
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         pattern = r"threading\.Thread\(target=_run_install.*?daemon=True"
-        assert re.search(pattern, src, re.DOTALL), \
+        assert re.search(pattern, src, re.DOTALL), (
             "_run_install thread is not created with daemon=True"
+        )
 
 
 # ─── Port Binding Safety ────────────────────────────────────────────────────
+
 
 class TestPortBinding:
     """Server must bind to 127.0.0.1, not 0.0.0.0."""
 
     def test_server_binds_localhost_only(self):
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         # The only 0.0.0.0 reference should be in the SSRF hostname validation,
         # NOT as a server bind address.  Ensure the HTTPServer bind uses 127.0.0.1.
-        assert re.search(r'HTTPServer\(\("127\.0\.0\.1"', src) or \
-               re.search(r'run_server.*127\.0\.0\.1', src, re.DOTALL), \
-            "Server must bind to 127.0.0.1"
+        assert re.search(r'HTTPServer\(\("127\.0\.0\.1"', src) or re.search(
+            r"run_server.*127\.0\.0\.1", src, re.DOTALL
+        ), "Server must bind to 127.0.0.1"
 
     def test_run_server_function_uses_localhost(self):
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
-        assert re.search(r'127\.0\.0\.1.*PORT', src) or \
-               re.search(r'"127\.0\.0\.1"', src), \
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
+        assert re.search(r"127\.0\.0\.1.*PORT", src) or re.search(r'"127\.0\.0\.1"', src), (
             "run_server should explicitly use 127.0.0.1"
+        )
 
 
 # ─── Connection Error Handling ──────────────────────────────────────────────
+
 
 class TestConnectionErrorHandling:
     """Backend must silently handle client disconnects."""
 
     def test_send_json_catches_connection_errors(self):
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         # Find _send_json method
         idx = src.find("def _send_json")
-        block = src[idx:idx + 600]
-        assert "ConnectionAbortedError" in block, \
-            "_send_json should catch ConnectionAbortedError"
-        assert "BrokenPipeError" in block, \
-            "_send_json should catch BrokenPipeError"
+        block = src[idx : idx + 600]
+        assert "ConnectionAbortedError" in block, "_send_json should catch ConnectionAbortedError"
+        assert "BrokenPipeError" in block, "_send_json should catch BrokenPipeError"
 
     def test_sse_handler_catches_connection_errors(self):
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         idx = src.find("def _sse(event")
-        block = src[idx:src.find("\n\n", idx)]  # the whole function, not a fixed window
-        assert "ConnectionAbortedError" in block or "BrokenPipeError" in block, \
+        block = src[idx : src.find("\n\n", idx)]  # the whole function, not a fixed window
+        assert "ConnectionAbortedError" in block or "BrokenPipeError" in block, (
             "SSE _sse() should catch connection errors"
+        )
 
     def test_log_message_silences_disconnect_noise(self):
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         idx = src.find("def log_message")
-        block = src[idx:idx + 300]
-        assert "ConnectionAbortedError" in block, \
+        block = src[idx : idx + 300]
+        assert "ConnectionAbortedError" in block, (
             "log_message should filter out ConnectionAbortedError"
+        )
 
     def test_options_handler_catches_connection_errors(self):
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         idx = src.find("def do_OPTIONS")
-        block = src[idx:idx + 400]
-        assert "ConnectionAbortedError" in block or "BrokenPipeError" in block, \
+        block = src[idx : idx + 400]
+        assert "ConnectionAbortedError" in block or "BrokenPipeError" in block, (
             "do_OPTIONS should catch connection errors"
+        )
 
 
 # ─── Server Start/Stop Without Leaked Ports ─────────────────────────────────
+
 
 class TestServerLifecycle:
     """Server should release port on shutdown."""
@@ -171,14 +172,15 @@ class TestServerLifecycle:
 
     def test_cache_thread_is_daemon(self):
         """The _warm_cache background thread must be daemon."""
-        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
-                   encoding="utf-8").read()
+        src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         # Search for the Thread(target=_warm_cache, daemon=True) call
-        assert re.search(r'Thread\(target=_warm_cache.*daemon=True', src, re.DOTALL), \
+        assert re.search(r"Thread\(target=_warm_cache.*daemon=True", src, re.DOTALL), (
             "_warm_cache thread should be daemon"
+        )
 
 
 # ─── Model Browser Cleanup ──────────────────────────────────────────────────
+
 
 class TestModelBrowserSources:
     """Only sources with actual GGUF catalog APIs should be in the model browser."""
@@ -186,13 +188,11 @@ class TestModelBrowserSources:
     def test_no_github_tab_in_download_modal(self):
         html = frontend_source()
         # There should be no GitHub tab button in the download modal
-        assert "switchRepo('gh'" not in html, \
-            "GitHub tab should be removed (no GGUF catalog API)"
+        assert "switchRepo('gh'" not in html, "GitHub tab should be removed (no GGUF catalog API)"
 
     def test_no_github_section_in_download_modal(self):
         html = frontend_source()
-        assert 'id="repo-gh"' not in html, \
-            "GitHub section (repo-gh) should be removed"
+        assert 'id="repo-gh"' not in html, "GitHub section (repo-gh) should be removed"
 
     def test_huggingface_tab_exists(self):
         html = frontend_source()
@@ -209,6 +209,7 @@ class TestModelBrowserSources:
 
 # ─── Loading Spinners ───────────────────────────────────────────────────────
 
+
 class TestLoadingSpinners:
     """UI should show spinning indicators during async operations."""
 
@@ -216,16 +217,17 @@ class TestLoadingSpinners:
         html = frontend_source()
         # The discover grid loading state should have animate-spin
         idx = html.find("discoverGrid")
-        block = html[idx:idx + 500]
+        block = html[idx : idx + 500]
         assert "animate-spin" in block, "Discover grid should have a loading spinner"
 
     def test_catalog_grid_has_spinner(self):
         html = frontend_source()
         idx = html.find("catalogGrid")
-        block = html[idx:idx + 500]
+        block = html[idx : idx + 500]
         assert "animate-spin" in block, "Catalog grid should have a loading spinner"
 
     def test_download_button_shows_spinner(self):
         html = frontend_source()
-        assert "animate-spin" in html and "Starting" in html, \
+        assert "animate-spin" in html and "Starting" in html, (
             "Download button should show spinner while starting"
+        )

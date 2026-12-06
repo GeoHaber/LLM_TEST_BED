@@ -241,8 +241,10 @@ def _run_inference_tests(model_dirs: list[str], max_models: int = 2) -> int:
 
     llama_ok = _llama_cpp_importable()
     if not llama_ok:
-        print(f"  {WARN}  llama_cpp not importable: inference NOT exercised, "
-              "checking the backend refuses honestly")
+        print(
+            f"  {WARN}  llama_cpp not importable: inference NOT exercised, "
+            "checking the backend refuses honestly"
+        )
 
     picks = sorted(models, key=lambda m: m["size_gb"])[:max_models]
     print(f"  {INFO}  Found {len(models)} model(s), testing {len(picks)}:")
@@ -446,8 +448,12 @@ def test_llm_inference(model_dirs: list[str]) -> None:  # type: ignore[override]
     assert failures == 0, f"{failures} inference test(s) failed — see output above"
     if not _llama_cpp_importable() or not cb.scan_models(model_dirs):
         import warnings
-        warnings.warn("test_llm_inference: inference NOT exercised "
-                      "(llama_cpp not importable or no models found)", stacklevel=1)
+
+        warnings.warn(
+            "test_llm_inference: inference NOT exercised "
+            "(llama_cpp not importable or no models found)",
+            stacklevel=1,
+        )
 
 
 if __name__ == "__main__":

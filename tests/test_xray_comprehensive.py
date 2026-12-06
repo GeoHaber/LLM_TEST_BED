@@ -11,7 +11,6 @@ Run:
 
 import json
 import os
-import re
 import sys
 import threading
 import time
@@ -37,6 +36,7 @@ def _start_test_server():
     if _server is not None:
         return
     from http.server import HTTPServer
+
     _server = HTTPServer(("127.0.0.1", TEST_PORT), cb.ComparatorHandler)
     t = threading.Thread(target=_server.serve_forever, daemon=True)
     t.start()
@@ -87,6 +87,7 @@ def _post(path, data, headers=None, timeout=30):
 # 1. SYSTEM INFO & HARDWARE DETECTION
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestSystemInfoDetection:
     """Validate hardware detection functions against spec requirements."""
 
@@ -130,9 +131,19 @@ class TestSystemInfoDetection:
     def test_get_system_info_full_payload(self):
         info = cb.get_system_info(cb.ComparatorHandler.model_dirs)
         required = {
-            "cpu_brand", "cpu_count", "cpu_name", "cpu_avx2", "cpu_avx512",
-            "memory_gb", "gpus", "has_llama_cpp", "llama_cpp_version",
-            "recommended_build", "model_count", "models", "timestamp",
+            "cpu_brand",
+            "cpu_count",
+            "cpu_name",
+            "cpu_avx2",
+            "cpu_avx512",
+            "memory_gb",
+            "gpus",
+            "has_llama_cpp",
+            "llama_cpp_version",
+            "recommended_build",
+            "model_count",
+            "models",
+            "timestamp",
         }
         missing = required - set(info.keys())
         assert not missing, f"Missing system info keys: {missing}"
@@ -141,6 +152,7 @@ class TestSystemInfoDetection:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 2. MODEL SCANNING
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestModelScanning:
     """Validate model scanning logic per specification."""
@@ -169,7 +181,7 @@ class TestModelScanning:
     def test_scan_skips_incompatible_quants(self):
         """BitNet i2_s, i1, i2, i3 quantizations should be skipped."""
         # Test the filter logic by checking the backend has the exclusion list
-        assert hasattr(cb, 'scan_models')
+        assert hasattr(cb, "scan_models")
         src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
         assert "i2_s" in src
         assert "_INCOMPATIBLE_QUANT_SUFFIXES" in src
@@ -183,6 +195,7 @@ class TestModelScanning:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 3. TOKEN COUNTING
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestTokenCounting:
     """Validate token counting uses real tokenizer not word split."""
@@ -210,9 +223,11 @@ class TestTokenCounting:
         result = cb.count_tokens(text)
         assert result > 100
 
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # 4. JUDGE SCORE EXTRACTION (5-layer fallback)
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestJudgeScoreExtraction:
     """Validate the 5-layer score extraction pipeline."""
@@ -258,7 +273,7 @@ class TestJudgeScoreExtraction:
         assert result["overall"] == 8.0
 
     def test_unquoted_keys(self):
-        raw = '{overall: 7, accuracy: 6}'
+        raw = "{overall: 7, accuracy: 6}"
         result = cb.extract_judge_scores(raw)
         assert result.get("overall") == 7
 
@@ -272,23 +287,24 @@ class TestJudgeScoreExtraction:
 # 5. URL VALIDATION (SSRF PREVENTION)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestURLValidation:
     """Validate SSRF prevention on download URLs."""
 
     def test_allows_huggingface(self):
-        assert cb.validate_download_url(
-            "https://huggingface.co/TheBloke/model/resolve/main/file.gguf"
-        ) is True
+        assert (
+            cb.validate_download_url("https://huggingface.co/TheBloke/model/resolve/main/file.gguf")
+            is True
+        )
 
     def test_allows_github(self):
-        assert cb.validate_download_url(
-            "https://github.com/user/repo/releases/download/v1/model.gguf"
-        ) is True
+        assert (
+            cb.validate_download_url("https://github.com/user/repo/releases/download/v1/model.gguf")
+            is True
+        )
 
     def test_allows_cdn_lfs(self):
-        assert cb.validate_download_url(
-            "https://cdn-lfs.huggingface.co/some/path"
-        ) is True
+        assert cb.validate_download_url("https://cdn-lfs.huggingface.co/some/path") is True
 
     def test_blocks_http(self):
         assert cb.validate_download_url("http://huggingface.co/model") is False
@@ -323,6 +339,7 @@ class TestURLValidation:
 # 6. SAFE MODEL PATH VALIDATION
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestSafeModelPath:
     """Validate path traversal prevention."""
 
@@ -333,15 +350,15 @@ class TestSafeModelPath:
         assert cb._is_safe_model_path("", ["/some/path"]) is False
 
     def test_rejects_outside_model_dirs(self):
-        assert cb._is_safe_model_path(
-            "C:\\Windows\\System32\\evil.gguf",
-            ["C:\\AI\\Models"]
-        ) is False
+        assert (
+            cb._is_safe_model_path("C:\\Windows\\System32\\evil.gguf", ["C:\\AI\\Models"]) is False
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 7. RATE LIMITING
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestRateLimiter:
     """Validate per-IP rate limiting."""
@@ -385,6 +402,7 @@ class TestRateLimiter:
 # 8. HTTP ENDPOINTS
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestHTTPEndpoints:
     """Validate all documented HTTP endpoints."""
 
@@ -425,8 +443,7 @@ class TestHTTPEndpoints:
 
     def test_discover_models_endpoint(self):
         status, _, body = _get(
-            "/__discover-models?q=test&sort=trending&limit=5",
-            {"Origin": "http://127.0.0.1:8123"}
+            "/__discover-models?q=test&sort=trending&limit=5", {"Origin": "http://127.0.0.1:8123"}
         )
         assert status == 200
         assert "models" in body
@@ -461,6 +478,7 @@ class TestHTTPEndpoints:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 9. CORS SECURITY
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestCORSSecurity:
     """Validate CORS is restricted to localhost."""
@@ -504,6 +522,7 @@ class TestCORSSecurity:
 # 10. SSE STREAMING ENDPOINT
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestSSEStreaming:
     """Validate the SSE streaming comparison endpoint."""
 
@@ -513,12 +532,18 @@ class TestSSEStreaming:
 
     def _stream_post(self, path, body_dict, read_timeout=15):
         import http.client
+
         conn = http.client.HTTPConnection("127.0.0.1", TEST_PORT, timeout=read_timeout)
         body = json.dumps(body_dict)
-        conn.request("POST", path, body=body, headers={
-            "Content-Type": "application/json",
-            "Origin": "http://127.0.0.1:8123",
-        })
+        conn.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "Content-Type": "application/json",
+                "Origin": "http://127.0.0.1:8123",
+            },
+        )
         resp = conn.getresponse()
         status = resp.status
         headers = dict(resp.getheaders())
@@ -527,27 +552,43 @@ class TestSSEStreaming:
         return status, headers, body_data
 
     def test_stream_endpoint_exists(self):
-        status, _, _ = self._stream_post("/__comparison/stream", {
-            "prompt": "Hello", "local_models": [], "online_models": [],
-        })
+        status, _, _ = self._stream_post(
+            "/__comparison/stream",
+            {
+                "prompt": "Hello",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         assert status == 200
 
     def test_content_type_is_sse(self):
-        _, headers, _ = self._stream_post("/__comparison/stream", {
-            "prompt": "Test", "local_models": [], "online_models": [],
-        })
+        _, headers, _ = self._stream_post(
+            "/__comparison/stream",
+            {
+                "prompt": "Test",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         assert "text/event-stream" in headers.get("Content-Type", "")
 
     def test_sends_done_event(self):
-        _, _, body = self._stream_post("/__comparison/stream", {
-            "prompt": "Test", "local_models": [], "online_models": [],
-        })
+        _, _, body = self._stream_post(
+            "/__comparison/stream",
+            {
+                "prompt": "Test",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         assert "event:" in body
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 11. INFERENCE TIMEOUT CONFIGURATION
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestInferenceTimeout:
     """Validate timeout constants and clamping."""
@@ -569,6 +610,7 @@ class TestInferenceTimeout:
 # 12. FRONTEND HTML COMPLETENESS
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestFrontendCompleteness:
     """Validate the HTML file contains all spec-required features."""
 
@@ -588,106 +630,112 @@ class TestFrontendCompleteness:
             assert f"setLang('{lang}')" in self.html
 
     def test_rtl_layout_support(self):
-        assert "dir='rtl'" in self.html or 'dir="rtl"' in self.html or "direction: rtl" in self.html or "setLang" in self.html
+        assert (
+            "dir='rtl'" in self.html
+            or 'dir="rtl"' in self.html
+            or "direction: rtl" in self.html
+            or "setLang" in self.html
+        )
 
     # -- Model management --
     def test_model_grid_exists(self):
-        assert 'modelLibraryBody' in self.html
+        assert "modelLibraryBody" in self.html
 
     def test_model_filter(self):
-        assert 'filterModels' in self.html
+        assert "filterModels" in self.html
 
     def test_model_sort(self):
-        assert 'sortModels' in self.html
+        assert "sortModels" in self.html
 
     def test_model_fitness(self):
-        assert '_modelFitness' in self.html
+        assert "_modelFitness" in self.html
 
     # -- Judge configuration --
     def test_judge_select(self):
-        assert 'judgeModel' in self.html
+        assert "judgeModel" in self.html
 
     def test_judge_templates(self):
-        for template in ('clinical_triage', 'code_review'):
-            assert template in self.html or 'Medical' in self.html
+        for template in ("clinical_triage", "code_review"):
+            assert template in self.html or "Medical" in self.html
 
     # -- Comparison features --
     def test_run_comparison_function(self):
-        assert 'runComparison' in self.html
+        assert "runComparison" in self.html
 
     def test_export_csv(self):
-        assert 'exportCSV' in self.html
+        assert "exportCSV" in self.html
 
     # -- Scenario presets --
     def test_scenarios_config(self):
-        assert '_SCENARIOS' in self.html
-        for s in ('clinical_triage', 'code_review', 'math_olympiad', 'polyglot'):
+        assert "_SCENARIOS" in self.html
+        for s in ("clinical_triage", "code_review", "math_olympiad", "polyglot"):
             assert s in self.html
 
     # -- History & ELO --
     def test_history_localStorage_key(self):
-        assert 'zen_compare_history' in self.html
+        assert "zen_compare_history" in self.html
 
     def test_elo_localStorage_key(self):
-        assert 'zen_compare_elo' in self.html
+        assert "zen_compare_elo" in self.html
 
     def test_leaderboard(self):
-        assert '_renderLeaderboard' in self.html
-        assert 'leaderboardBody' in self.html
+        assert "_renderLeaderboard" in self.html
+        assert "leaderboardBody" in self.html
 
     def test_save_to_history(self):
-        assert '_saveToHistory' in self.html
+        assert "_saveToHistory" in self.html
 
     def test_update_elo(self):
-        assert '_updateElo' in self.html
+        assert "_updateElo" in self.html
 
     # -- Streaming --
     def test_streaming_functions(self):
-        assert '_runStreamComparison' in self.html
-        assert '_showStreamingUI' in self.html
-        assert '_handleStreamEvent' in self.html
+        assert "_runStreamComparison" in self.html
+        assert "_showStreamingUI" in self.html
+        assert "_handleStreamEvent" in self.html
 
     # -- Batch mode --
     def test_batch_mode(self):
-        assert '_toggleBatchMode' in self.html
-        assert '_runBatch' in self.html
-        assert 'batchPanel' in self.html
+        assert "_toggleBatchMode" in self.html
+        assert "_runBatch" in self.html
+        assert "batchPanel" in self.html
 
     # -- Share report --
     def test_share_report(self):
-        assert '_shareReport' in self.html
+        assert "_shareReport" in self.html
 
     # -- Download modal --
     def test_download_modal(self):
-        assert 'downloadModal' in self.html
+        assert "downloadModal" in self.html
 
     # -- Discover models --
     def test_discover_tab(self):
-        assert 'switchRepo' in self.html and 'discover' in self.html
-        assert 'discoverSearch' in self.html
-        assert 'runDiscoverSearch' in self.html
+        assert "switchRepo" in self.html and "discover" in self.html
+        assert "discoverSearch" in self.html
+        assert "runDiscoverSearch" in self.html
 
     # -- Zena chat --
     def test_zena_chat(self):
-        assert 'zenaChatBar' in self.html
-        assert 'zenaChatInput' in self.html
+        assert "zenaChatBar" in self.html
+        assert "zenaChatInput" in self.html
 
     # -- Question bank --
     def test_question_bank(self):
-        assert 'qpill' in self.html
+        assert "qpill" in self.html
 
     # -- XSS protection --
     def test_eschtml_function(self):
-        assert 'escHtml' in self.html
+        assert "escHtml" in self.html
 
     # -- Monkey Mode --
     def test_monkey_mode(self):
-        assert 'RANDOM' in self.html or 'monkey' in self.html.lower() or '🐒' in self.html
+        assert "RANDOM" in self.html or "monkey" in self.html.lower() or "🐒" in self.html
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 13. DISCOVERY CACHE & TRUSTED QUANTIZERS
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestDiscoverySystem:
     """Validate HuggingFace discovery caching and trust system."""
@@ -710,6 +758,7 @@ class TestDiscoverySystem:
 # 14. VULKAN / MULTI-GPU SUPPORT
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestVulkanSupport:
     """Validate Vulkan GPU environment setup."""
 
@@ -724,31 +773,34 @@ class TestVulkanSupport:
 # 15. THREADING & SERVER ARCHITECTURE
 # ═══════════════════════════════════════════════════════════════════════════════
 
+
 class TestServerArchitecture:
     """Validate ThreadingHTTPServer setup."""
 
     def test_threading_server_class(self):
-        assert hasattr(cb, 'ThreadingHTTPServer')
+        assert hasattr(cb, "ThreadingHTTPServer")
         assert cb.ThreadingHTTPServer.daemon_threads is True
 
     def test_handler_has_all_endpoints(self):
         handler = cb.ComparatorHandler
-        assert hasattr(handler, 'do_GET')
-        assert hasattr(handler, 'do_POST')
-        assert hasattr(handler, 'do_OPTIONS')
-        assert hasattr(handler, '_handle_comparison')
-        assert hasattr(handler, '_handle_stream_comparison')
-        assert hasattr(handler, '_handle_chat')
-        assert hasattr(handler, '_handle_download')
-        assert hasattr(handler, '_handle_install_llama')
-        assert hasattr(handler, '_handle_system_info')
-        assert hasattr(handler, '_handle_discover_models')
-        assert hasattr(handler, '_run_judge')
-        assert hasattr(handler, '_cors_headers')
+        assert hasattr(handler, "do_GET")
+        assert hasattr(handler, "do_POST")
+        assert hasattr(handler, "do_OPTIONS")
+        assert hasattr(handler, "_handle_comparison")
+        assert hasattr(handler, "_handle_stream_comparison")
+        assert hasattr(handler, "_handle_chat")
+        assert hasattr(handler, "_handle_download")
+        assert hasattr(handler, "_handle_install_llama")
+        assert hasattr(handler, "_handle_system_info")
+        assert hasattr(handler, "_handle_discover_models")
+        assert hasattr(handler, "_run_judge")
+        assert hasattr(handler, "_cors_headers")
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 16. DOCUMENTATION FILES EXIST
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestDocumentation:
     """Ensure all required project files exist."""
@@ -778,6 +830,7 @@ class TestDocumentation:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 17. HOW_TO_USE.md ACCURACY
 # ═══════════════════════════════════════════════════════════════════════════════
+
 
 class TestHowToUseAccuracy:
     """Verify HOW_TO_USE.md matches the actual codebase."""
@@ -812,4 +865,3 @@ class TestHowToUseAccuracy:
 # ═══════════════════════════════════════════════════════════════════════════════
 # 18. PATCH CATALOG (model_catalog update script)
 # ═══════════════════════════════════════════════════════════════════════════════
-

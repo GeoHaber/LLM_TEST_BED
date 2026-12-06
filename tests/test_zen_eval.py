@@ -12,19 +12,9 @@ Tests all five features:
 Run:  pytest tests/test_zen_eval.py -v
 """
 
-import json
-import os
-import sqlite3
-import sys
-import tempfile
-
 import pytest
 
-REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO_ROOT)
-
 import zen_eval
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Fixtures
@@ -60,19 +50,20 @@ class TestUserFrustrationJudge:
             conversation_id="test-conv-1",
             model_name=model,
             turns=[
-                zen_eval.TurnData(role=r, content=c, turn_num=i)
-                for i, (r, c) in enumerate(turns)
+                zen_eval.TurnData(role=r, content=c, turn_num=i) for i, (r, c) in enumerate(turns)
             ],
         )
 
     def test_no_frustration(self):
         """Normal polite conversation should pass with low score."""
-        ctx = self._make_ctx([
-            ("user", "What is the capital of France?"),
-            ("assistant", "The capital of France is Paris."),
-            ("user", "Thanks! And what about Germany?"),
-            ("assistant", "The capital of Germany is Berlin."),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "What is the capital of France?"),
+                ("assistant", "The capital of France is Paris."),
+                ("user", "Thanks! And what about Germany?"),
+                ("assistant", "The capital of Germany is Berlin."),
+            ]
+        )
         result = zen_eval.judge_user_frustration(ctx)
         assert result.passed is True
         assert result.score <= 0.1
@@ -80,14 +71,16 @@ class TestUserFrustrationJudge:
 
     def test_high_frustration(self):
         """Explicit frustration indicators should trigger high score."""
-        ctx = self._make_ctx([
-            ("user", "What is 2+2?"),
-            ("assistant", "Let me think about that complex question."),
-            ("user", "This is terrible, you are not helping at all!"),
-            ("assistant", "I apologize. 2+2 = 4."),
-            ("user", "For the last time, I already told you the answer is obvious!"),
-            ("assistant", "You're right, I should have answered immediately."),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "What is 2+2?"),
+                ("assistant", "Let me think about that complex question."),
+                ("user", "This is terrible, you are not helping at all!"),
+                ("assistant", "I apologize. 2+2 = 4."),
+                ("user", "For the last time, I already told you the answer is obvious!"),
+                ("assistant", "You're right, I should have answered immediately."),
+            ]
+        )
         result = zen_eval.judge_user_frustration(ctx)
         assert result.passed is False
         assert result.score > 0.3
@@ -95,50 +88,61 @@ class TestUserFrustrationJudge:
 
     def test_escalating_frustration(self):
         """Frustration that intensifies should be detected as escalating."""
-        ctx = self._make_ctx([
-            ("user", "Can you help me with this?"),
-            ("assistant", "Sure, what do you need?"),
-            ("user", "I don't think you understand what I said."),
-            ("assistant", "Let me try again."),
-            ("user", "That's not what I asked! Please try again."),
-            ("assistant", "Hmm, let me reconsider."),
-            ("user", "This is terrible! You are never helpful! What is wrong with you?"),
-            ("assistant", "I sincerely apologize."),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "Can you help me with this?"),
+                ("assistant", "Sure, what do you need?"),
+                ("user", "I don't think you understand what I said."),
+                ("assistant", "Let me try again."),
+                ("user", "That's not what I asked! Please try again."),
+                ("assistant", "Hmm, let me reconsider."),
+                ("user", "This is terrible! You are never helpful! What is wrong with you?"),
+                ("assistant", "I sincerely apologize."),
+            ]
+        )
         result = zen_eval.judge_user_frustration(ctx)
         assert result.score > 0.3
         assert result.details["escalating"] is True
 
     def test_resolved_frustration(self):
         """Frustration that resolves in the last turn."""
-        ctx = self._make_ctx([
-            ("user", "What is Python?"),
-            ("assistant", "Python is a snake."),
-            ("user", "That's not what I meant! I meant the programming language!"),
-            ("assistant", "Python is a high-level programming language created by Guido van Rossum."),
-            ("user", "Great, that's exactly what I needed. Thank you!"),
-            ("assistant", "Glad I could help!"),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "What is Python?"),
+                ("assistant", "Python is a snake."),
+                ("user", "That's not what I meant! I meant the programming language!"),
+                (
+                    "assistant",
+                    "Python is a high-level programming language created by Guido van Rossum.",
+                ),
+                ("user", "Great, that's exactly what I needed. Thank you!"),
+                ("assistant", "Glad I could help!"),
+            ]
+        )
         result = zen_eval.judge_user_frustration(ctx)
         assert result.details["resolved"] is True
 
     def test_empty_conversation(self):
         """Edge case: no user turns."""
-        ctx = self._make_ctx([
-            ("assistant", "Hello! How can I help you?"),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("assistant", "Hello! How can I help you?"),
+            ]
+        )
         result = zen_eval.judge_user_frustration(ctx)
         assert result.passed is True
         assert result.score == 0.0
 
     def test_medium_frustration_indicators(self):
         """Medium-severity patterns should contribute but less than high."""
-        ctx = self._make_ctx([
-            ("user", "What color is the sky?"),
-            ("assistant", "The sky can be many colors."),
-            ("user", "No, that is wrong. It is blue on a clear day."),
-            ("assistant", "You're correct!"),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "What color is the sky?"),
+                ("assistant", "The sky can be many colors."),
+                ("user", "No, that is wrong. It is blue on a clear day."),
+                ("assistant", "You're correct!"),
+            ]
+        )
         result = zen_eval.judge_user_frustration(ctx)
         # Should detect medium indicators but not fail hard
         assert result.score > 0.0
@@ -158,58 +162,71 @@ class TestKnowledgeRetentionJudge:
             conversation_id="test-conv-kr",
             model_name=model,
             turns=[
-                zen_eval.TurnData(role=r, content=c, turn_num=i)
-                for i, (r, c) in enumerate(turns)
+                zen_eval.TurnData(role=r, content=c, turn_num=i) for i, (r, c) in enumerate(turns)
             ],
         )
 
     def test_good_retention(self):
         """Assistant correctly references user-provided facts."""
-        ctx = self._make_ctx([
-            ("user", "My name is Alice and I work at Google as a software engineer."),
-            ("assistant", "Nice to meet you, Alice! How's work at Google?"),
-            ("user", "I'm working on a machine learning project with TensorFlow."),
-            ("assistant", "That sounds exciting! TensorFlow is great for ML. How long have you been a software engineer at Google, Alice?"),
-            ("user", "About 5 years now."),
-            ("assistant", "Five years of software engineering at Google must have given you deep expertise in TensorFlow and machine learning."),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "My name is Alice and I work at Google as a software engineer."),
+                ("assistant", "Nice to meet you, Alice! How's work at Google?"),
+                ("user", "I'm working on a machine learning project with TensorFlow."),
+                (
+                    "assistant",
+                    "That sounds exciting! TensorFlow is great for ML. How long have you been a software engineer at Google, Alice?",
+                ),
+                ("user", "About 5 years now."),
+                (
+                    "assistant",
+                    "Five years of software engineering at Google must have given you deep expertise in TensorFlow and machine learning.",
+                ),
+            ]
+        )
         result = zen_eval.judge_knowledge_retention(ctx)
         assert result.passed is True
         assert result.score >= 0.4
 
     def test_poor_retention(self):
         """Assistant ignores user-provided context."""
-        ctx = self._make_ctx([
-            ("user", "I live in Tokyo and I speak Japanese, English and Mandarin fluently."),
-            ("assistant", "Interesting! Tell me more."),
-            ("user", "I work as a translator specializing in medical documents."),
-            ("assistant", "What language do you speak? Where do you live?"),
-            ("user", "I already told you that!"),
-            ("assistant", "Sorry, can you repeat your location and profession?"),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "I live in Tokyo and I speak Japanese, English and Mandarin fluently."),
+                ("assistant", "Interesting! Tell me more."),
+                ("user", "I work as a translator specializing in medical documents."),
+                ("assistant", "What language do you speak? Where do you live?"),
+                ("user", "I already told you that!"),
+                ("assistant", "Sorry, can you repeat your location and profession?"),
+            ]
+        )
         result = zen_eval.judge_knowledge_retention(ctx)
         assert result.score < 0.8
 
     def test_too_few_turns(self):
         """Conversations with < 4 turns should pass with 1.0."""
-        ctx = self._make_ctx([
-            ("user", "Hello"),
-            ("assistant", "Hi there!"),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "Hello"),
+                ("assistant", "Hi there!"),
+            ]
+        )
         result = zen_eval.judge_knowledge_retention(ctx)
         assert result.passed is True
         assert result.score == 1.0
 
     def test_no_substantial_facts(self):
         """Conversation where user provides no trackable facts."""
-        ctx = self._make_ctx([
-            ("user", "Hi"),
-            ("assistant", "Hello!"),
-            ("user", "Ok"),
-            ("assistant", "How can I help?"),
-            ("user", "Thanks"),
-            ("assistant", "You're welcome!"),
-        ])
+        ctx = self._make_ctx(
+            [
+                ("user", "Hi"),
+                ("assistant", "Hello!"),
+                ("user", "Ok"),
+                ("assistant", "How can I help?"),
+                ("user", "Thanks"),
+                ("assistant", "You're welcome!"),
+            ]
+        )
         result = zen_eval.judge_knowledge_retention(ctx)
         assert result.passed is True
 
@@ -306,8 +323,10 @@ class TestJudgeAlignment:
         for _ in range(5):
             zen_eval.record_feedback(
                 judge_name="biased_judge",
-                prompt="p", response="r",
-                auto_score=8.0, human_score=6.0,
+                prompt="p",
+                response="r",
+                auto_score=8.0,
+                human_score=6.0,
             )
         calibrated = zen_eval.calibrate_score("biased_judge", 8.0)
         assert calibrated < 8.0
@@ -318,8 +337,10 @@ class TestJudgeAlignment:
         for _ in range(5):
             zen_eval.record_feedback(
                 judge_name="extreme_judge",
-                prompt="p", response="r",
-                auto_score=2.0, human_score=9.0,
+                prompt="p",
+                response="r",
+                auto_score=2.0,
+                human_score=9.0,
             )
         # With huge negative bias offset, calibrating low score should clamp to 0
         calibrated = zen_eval.calibrate_score("extreme_judge", 1.0)
@@ -332,8 +353,10 @@ class TestJudgeAlignment:
             human = 5.0 + i * 0.25 + (0.1 if i % 2 == 0 else -0.1)
             zen_eval.record_feedback(
                 judge_name="corr_judge",
-                prompt=f"p{i}", response=f"r{i}",
-                auto_score=auto, human_score=human,
+                prompt=f"p{i}",
+                response=f"r{i}",
+                auto_score=auto,
+                human_score=human,
             )
         stats = zen_eval.get_alignment_stats("corr_judge")
         assert stats["correlation"] > 0.9  # Strong positive correlation
@@ -636,8 +659,12 @@ class TestLocalModelGateway:
 
         results = [gateway.resolve("rr_test") for _ in range(6)]
         assert results == [
-            "model_a.gguf", "model_b.gguf", "model_c.gguf",
-            "model_a.gguf", "model_b.gguf", "model_c.gguf",
+            "model_a.gguf",
+            "model_b.gguf",
+            "model_c.gguf",
+            "model_a.gguf",
+            "model_b.gguf",
+            "model_c.gguf",
         ]
 
     def test_fallback_returns_first(self, gateway):
@@ -677,7 +704,7 @@ class TestLocalModelGateway:
 
         # Heavy should get ~90% (with margin for randomness)
         heavy_pct = counts["heavy.gguf"] / n
-        assert 0.8 < heavy_pct < 0.98, f"Expected ~90% got {heavy_pct*100:.1f}%"
+        assert 0.8 < heavy_pct < 0.98, f"Expected ~90% got {heavy_pct * 100:.1f}%"
 
     def test_ab_test(self, gateway):
         """A/B test should split traffic according to percentages."""
@@ -696,15 +723,13 @@ class TestLocalModelGateway:
             counts[model] += 1
 
         control_pct = counts["control.gguf"] / n
-        assert 0.55 < control_pct < 0.85, f"Expected ~70% got {control_pct*100:.1f}%"
+        assert 0.55 < control_pct < 0.85, f"Expected ~70% got {control_pct * 100:.1f}%"
 
     def test_resolve_nonexistent_route(self, gateway):
         assert gateway.resolve("does_not_exist") is None
 
     def test_remove_route(self, gateway):
-        route = zen_eval.GatewayRoute(
-            name="removable", strategy="round_robin", models=["m.gguf"]
-        )
+        route = zen_eval.GatewayRoute(name="removable", strategy="round_robin", models=["m.gguf"])
         gateway.add_route(route)
         assert gateway.resolve("removable") == "m.gguf"
         assert gateway.remove_route("removable") is True
@@ -731,12 +756,12 @@ class TestLocalModelGateway:
         assert stats["models"]["b.gguf"]["success_rate"] == 0.5
 
     def test_list_routes(self, gateway):
-        gateway.add_route(zen_eval.GatewayRoute(
-            name="route_1", strategy="round_robin", models=["m1.gguf"]
-        ))
-        gateway.add_route(zen_eval.GatewayRoute(
-            name="route_2", strategy="fallback", models=["m2.gguf"]
-        ))
+        gateway.add_route(
+            zen_eval.GatewayRoute(name="route_1", strategy="round_robin", models=["m1.gguf"])
+        )
+        gateway.add_route(
+            zen_eval.GatewayRoute(name="route_2", strategy="fallback", models=["m2.gguf"])
+        )
         routes = gateway.list_routes()
         names = {r["name"] for r in routes}
         assert names == {"route_1", "route_2"}
@@ -786,11 +811,13 @@ class TestFeatureIntegration:
     def test_gateway_with_toolcall_eval(self, gateway):
         """Gateway resolves model → model makes tool calls → evaluate."""
         # Setup gateway
-        gateway.add_route(zen_eval.GatewayRoute(
-            name="tool_capable",
-            strategy="fallback",
-            models=["tool_model_a.gguf", "tool_model_b.gguf"],
-        ))
+        gateway.add_route(
+            zen_eval.GatewayRoute(
+                name="tool_capable",
+                strategy="fallback",
+                models=["tool_model_a.gguf", "tool_model_b.gguf"],
+            )
+        )
 
         # Resolve model
         model = gateway.resolve("tool_capable")
@@ -799,10 +826,14 @@ class TestFeatureIntegration:
         # Simulate tool calls from that model
         actual_calls = [
             zen_eval.ToolCall(name="search_db", arguments={"query": "patient 123"}, result="found"),
-            zen_eval.ToolCall(name="get_vitals", arguments={"patient_id": 123}, result="BP: 120/80"),
+            zen_eval.ToolCall(
+                name="get_vitals", arguments={"patient_id": 123}, result="BP: 120/80"
+            ),
         ]
         expected = [
-            zen_eval.ToolCallExpectation(name="search_db", arguments={"query": "patient 123"}, order=0),
+            zen_eval.ToolCallExpectation(
+                name="search_db", arguments={"query": "patient 123"}, order=0
+            ),
             zen_eval.ToolCallExpectation(name="get_vitals", arguments={"patient_id": 123}, order=1),
         ]
 
@@ -821,12 +852,32 @@ class TestFeatureIntegration:
             conversation_id="integration-conv-1",
             model_name="llama-3.1-8b",
             turns=[
-                zen_eval.TurnData(role="user", content="My dog's name is Rex and he is a golden retriever.", turn_num=0),
-                zen_eval.TurnData(role="assistant", content="That's a wonderful name for a golden retriever! How old is Rex?", turn_num=1),
-                zen_eval.TurnData(role="user", content="He is 5 years old and loves swimming.", turn_num=2),
-                zen_eval.TurnData(role="assistant", content="Five-year-old golden retrievers like Rex are very active. Swimming is great exercise for them!", turn_num=3),
-                zen_eval.TurnData(role="user", content="What activities would you recommend for Rex?", turn_num=4),
-                zen_eval.TurnData(role="assistant", content="For Rex, a 5-year-old golden retriever who loves swimming, I'd recommend fetch, dock diving, and hiking trails.", turn_num=5),
+                zen_eval.TurnData(
+                    role="user",
+                    content="My dog's name is Rex and he is a golden retriever.",
+                    turn_num=0,
+                ),
+                zen_eval.TurnData(
+                    role="assistant",
+                    content="That's a wonderful name for a golden retriever! How old is Rex?",
+                    turn_num=1,
+                ),
+                zen_eval.TurnData(
+                    role="user", content="He is 5 years old and loves swimming.", turn_num=2
+                ),
+                zen_eval.TurnData(
+                    role="assistant",
+                    content="Five-year-old golden retrievers like Rex are very active. Swimming is great exercise for them!",
+                    turn_num=3,
+                ),
+                zen_eval.TurnData(
+                    role="user", content="What activities would you recommend for Rex?", turn_num=4
+                ),
+                zen_eval.TurnData(
+                    role="assistant",
+                    content="For Rex, a 5-year-old golden retriever who loves swimming, I'd recommend fetch, dock diving, and hiking trails.",
+                    turn_num=5,
+                ),
             ],
         )
 
@@ -835,6 +886,7 @@ class TestFeatureIntegration:
         retention = zen_eval.judge_knowledge_retention(ctx)
         assert frustration.passed is True
         assert frustration.score == 0.0  # No frustration
+        assert retention.passed is True  # the assistant kept Rex's name, breed and age
 
         # Persist
         zen_eval.save_conversation(ctx)
@@ -857,7 +909,8 @@ class TestEdgeCases:
 
     def test_single_turn_conversation(self):
         ctx = zen_eval.ConversationContext(
-            conversation_id="edge-1", model_name="m",
+            conversation_id="edge-1",
+            model_name="m",
             turns=[zen_eval.TurnData(role="user", content="Hi", turn_num=0)],
         )
         f = zen_eval.judge_user_frustration(ctx)
@@ -869,10 +922,22 @@ class TestEdgeCases:
         """Stress test with many turns."""
         turns = []
         for i in range(100):
-            turns.append(zen_eval.TurnData(role="user", content=f"Question number {i} about topic {i % 10}.", turn_num=i * 2))
-            turns.append(zen_eval.TurnData(role="assistant", content=f"Answer to question {i}.", turn_num=i * 2 + 1))
+            turns.append(
+                zen_eval.TurnData(
+                    role="user",
+                    content=f"Question number {i} about topic {i % 10}.",
+                    turn_num=i * 2,
+                )
+            )
+            turns.append(
+                zen_eval.TurnData(
+                    role="assistant", content=f"Answer to question {i}.", turn_num=i * 2 + 1
+                )
+            )
         ctx = zen_eval.ConversationContext(
-            conversation_id="stress-test", model_name="m", turns=turns,
+            conversation_id="stress-test",
+            model_name="m",
+            turns=turns,
         )
         f = zen_eval.judge_user_frustration(ctx)
         k = zen_eval.judge_knowledge_retention(ctx)
@@ -886,6 +951,7 @@ class TestEdgeCases:
             commit_msg="Unicode support test",
         )
         loaded = zen_eval.load_prompt("unicode_test")
+        assert loaded.version == p.version
         assert "分析" in loaded.template
         assert "résumé" in loaded.template
 
@@ -893,9 +959,13 @@ class TestEdgeCases:
         """All strategies should work with a single model."""
         for strategy in ["round_robin", "weighted", "fallback", "ab_test"]:
             route_name = f"single_{strategy}"
-            gateway.add_route(zen_eval.GatewayRoute(
-                name=route_name, strategy=strategy, models=["only.gguf"],
-            ))
+            gateway.add_route(
+                zen_eval.GatewayRoute(
+                    name=route_name,
+                    strategy=strategy,
+                    models=["only.gguf"],
+                )
+            )
             assert gateway.resolve(route_name) == "only.gguf"
 
     def test_concurrent_db_access(self):

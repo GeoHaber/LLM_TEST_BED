@@ -21,9 +21,8 @@ import time
 import uuid
 import zipfile
 from io import BytesIO
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Optional
-
 
 # ── Pydantic schemas for structured agent output ─────────────────────────────
 
@@ -37,6 +36,7 @@ except ImportError:  # xray: ignore[QUAL-002]
 
 class FailureAnalysis(BaseModel):
     """Structured output from the Analyst agent."""
+
     diagnosis: str = Field(default="", description="Root cause of failures")
     mutation_strategy: str = Field(
         default="add_constraint",
@@ -48,6 +48,7 @@ class FailureAnalysis(BaseModel):
 
 class SkillMutation(BaseModel):
     """Structured output from the Mutator agent."""
+
     description: str = Field(default="", description="Short description of the change made")
     reasoning: str = Field(default="", description="Why this change should help")
     new_skill_content: str = Field(default="", description="The full updated skill content")
@@ -90,8 +91,21 @@ MAX_FILE_SIZE = 1 * 1024 * 1024  # 1 MB per file
 MAX_FILE_COUNT = 50
 MAX_OPTIMIZATION_ROUNDS = 30
 ALLOWED_EXTENSIONS = {
-    ".md", ".txt", ".json", ".yaml", ".yml", ".py", ".js", ".ts",
-    ".html", ".css", ".xml", ".toml", ".cfg", ".ini", ".sh",
+    ".md",
+    ".txt",
+    ".json",
+    ".yaml",
+    ".yml",
+    ".py",
+    ".js",
+    ".ts",
+    ".html",
+    ".css",
+    ".xml",
+    ".toml",
+    ".cfg",
+    ".ini",
+    ".sh",
 }
 
 _skill_sessions: dict[str, dict] = {}
@@ -201,9 +215,9 @@ def cleanup_expired_sessions():  # xray: ignore[DESTRUCT-007]
     now = time.time()
     with _skill_sessions_lock:
         expired = [
-            sid for sid, s in _skill_sessions.items()
-            if now - s.get("created_at", now) > SESSION_TTL
-            and s.get("status") not in ("running",)
+            sid
+            for sid, s in _skill_sessions.items()
+            if now - s.get("created_at", now) > SESSION_TTL and s.get("status") not in ("running",)
         ]
         for sid in expired:
             del _skill_sessions[sid]
@@ -212,11 +226,11 @@ def cleanup_expired_sessions():  # xray: ignore[DESTRUCT-007]
 
 def extract_upload(raw_bytes: bytes) -> tuple[dict, list]:
     """Extract .zip upload into {filename: content} dict and file list.
-    
+
     Raises ValueError on invalid input.
     """
     if len(raw_bytes) > MAX_UPLOAD_SIZE:
-        raise ValueError(f"Upload exceeds {MAX_UPLOAD_SIZE // (1024*1024)}MB limit")
+        raise ValueError(f"Upload exceeds {MAX_UPLOAD_SIZE // (1024 * 1024)}MB limit")
 
     try:
         with zipfile.ZipFile(BytesIO(raw_bytes)) as zf:
@@ -251,6 +265,7 @@ def extract_upload(raw_bytes: bytes) -> tuple[dict, list]:
 
 # ── JSON extraction helpers ──────────────────────────────────────────────────
 
+
 def _extract_json(text: str, fallback: Any = None) -> Any:
     """Extract JSON from LLM output, handling markdown fences and extra text."""
     if not text or not text.strip():
@@ -283,6 +298,7 @@ def _extract_json(text: str, fallback: Any = None) -> Any:
 
 # ── Core Optimizer ───────────────────────────────────────────────────────────
 
+
 class SkillOptimizer:
     """Multi-agent skill optimizer using local GGUF models.
 
@@ -296,7 +312,7 @@ class SkillOptimizer:
     def _chat(self, system_prompt: str, user_content: str) -> str:
         """Run a single chat completion against the local GGUF model."""
         # Import here to avoid circular dependency with comparator_backend
-        from comparator_backend import _get_or_load_model, _build_messages
+        from comparator_backend import _build_messages, _get_or_load_model
 
         llm = _get_or_load_model(self.model_path, self.n_ctx)
         messages = _build_messages(system_prompt, user_content, self.model_path)
@@ -324,7 +340,7 @@ class SkillOptimizer:
 
     def analyze_skill(self, skill_files: dict) -> dict:
         """Generate test scenarios and eval criteria from skill files.
-        
+
         Returns: {"scenarios": [...], "evals": [...]}
         """
         # Find main skill content
@@ -346,7 +362,8 @@ class SkillOptimizer:
         ref_text = ""
         if refs:
             ref_text = "\n\nReference files:\n" + "\n---\n".join(
-                f"## {k}\n{v}" for k, v in refs.items()  # xray: ignore[QUAL-005]
+                f"## {k}\n{v}"
+                for k, v in refs.items()  # xray: ignore[QUAL-005]
             )
 
         prompt = (
@@ -488,9 +505,7 @@ class SkillOptimizer:
         if score_history and len(score_history) > 1:
             history_lines = [f"  Round {i}: {s}%" for i, s in enumerate(score_history)]
             history_ctx = (
-                f"\n\nScore trajectory (previous rounds):\n"
-                + "\n".join(history_lines)
-                + "\n"
+                "\n\nScore trajectory (previous rounds):\n" + "\n".join(history_lines) + "\n"
             )
 
         # Build execution trace context (GEPA-style trajectory reflection)
@@ -500,8 +515,7 @@ class SkillOptimizer:
             for t in traces[:3]:  # limit to 3 for context window
                 output_preview = t.get("output", "")[:300]
                 trace_summaries.append(
-                    f"  Scenario '{t.get('scenario_name', '')}': "
-                    f"output='{output_preview}'"
+                    f"  Scenario '{t.get('scenario_name', '')}': output='{output_preview}'"
                 )
             trace_ctx = "\n\nExecution traces:\n" + "\n".join(trace_summaries) + "\n"
 
@@ -550,7 +564,7 @@ class SkillOptimizer:
         callback: Optional[Callable] = None,
     ) -> dict:
         """Run the optimization loop with 3 agent personas.
-        
+
         Args:
             skill_files: Dict of filename -> content
             scenarios: List of test scenarios
@@ -558,11 +572,12 @@ class SkillOptimizer:
             max_rounds: Max optimization rounds (1-30)
             patience: Stop after this many rounds with no improvement (0=disabled)
             callback: Optional function called with event dicts for SSE streaming
-            
+
         Returns:
             Dict with baseline_score, final_score, improved_skill_content,
             score_history, mutation_log, dpo_pairs, sft_examples
         """
+
         def emit(event: dict):
             if callback:
                 callback(event)
@@ -589,25 +604,29 @@ class SkillOptimizer:
         baseline_pct = round(100 * baseline["passed"] / max(baseline["total"], 1), 1)
         score_history.append(baseline_pct)
 
-        emit({
-            "type": "baseline",
-            "data": {
-                "score": baseline_pct,
-                "passed": baseline["passed"],
-                "total": baseline["total"],
-                "per_eval": baseline["per_eval"],
-            },
-        })
+        emit(
+            {
+                "type": "baseline",
+                "data": {
+                    "score": baseline_pct,
+                    "passed": baseline["passed"],
+                    "total": baseline["total"],
+                    "per_eval": baseline["per_eval"],
+                },
+            }
+        )
 
         # Collect SFT examples from successful baseline traces
         for trace in baseline.get("traces", []):
             all_passed = all(r.get("passed", False) for r in trace.get("eval_results", []))
             if all_passed and trace.get("output", "").strip():
-                sft_examples.append({
-                    "instruction": current_content,
-                    "input": trace.get("input", ""),
-                    "output": trace["output"],
-                })
+                sft_examples.append(
+                    {
+                        "instruction": current_content,
+                        "input": trace.get("input", ""),
+                        "output": trace["output"],
+                    }
+                )
 
         if baseline_pct >= 100.0:
             result_data = {
@@ -633,26 +652,43 @@ class SkillOptimizer:
 
             # Convergence detection: stop after `patience` rounds of no improvement
             if patience > 0 and rounds_without_improvement >= patience:
-                emit({"type": "status", "data": {"message": f"Converged after {patience} rounds with no improvement."}})
+                emit(
+                    {
+                        "type": "status",
+                        "data": {
+                            "message": f"Converged after {patience} rounds with no improvement."
+                        },
+                    }
+                )
                 break
 
             # Analyst diagnoses failures (with OPRO score history + GEPA traces)
-            emit({"type": "status", "data": {"message": f"Round {rnd}: Analyst diagnosing failures..."}})
+            emit(
+                {
+                    "type": "status",
+                    "data": {"message": f"Round {rnd}: Analyst diagnosing failures..."},
+                }
+            )
             analysis = self._analyze_failures(
-                current_content, scenarios, evals, baseline["details"],
+                current_content,
+                scenarios,
+                evals,
+                baseline["details"],
                 score_history=score_history,
                 traces=baseline.get("traces"),
             )
 
-            emit({
-                "type": "analysis",
-                "data": {
-                    "round": rnd,
-                    "diagnosis": analysis.get("diagnosis", ""),
-                    "strategy": analysis.get("mutation_strategy", ""),
-                    "target": analysis.get("target_section", ""),
-                },
-            })
+            emit(
+                {
+                    "type": "analysis",
+                    "data": {
+                        "round": rnd,
+                        "diagnosis": analysis.get("diagnosis", ""),
+                        "strategy": analysis.get("mutation_strategy", ""),
+                        "target": analysis.get("target_section", ""),
+                    },
+                }
+            )
 
             # Mutator applies fix
             emit({"type": "status", "data": {"message": f"Round {rnd}: Mutator applying fix..."}})
@@ -672,10 +708,12 @@ class SkillOptimizer:
                     "kept": False,
                 }
                 mutation_log.append(entry)
-                emit({
-                    "type": "experiment_result",
-                    "data": {**entry, "status": "discarded", "per_eval": baseline["per_eval"]},
-                })
+                emit(
+                    {
+                        "type": "experiment_result",
+                        "data": {**entry, "status": "discarded", "per_eval": baseline["per_eval"]},
+                    }
+                )
                 continue
 
             # Re-score with the mutation
@@ -697,43 +735,51 @@ class SkillOptimizer:
 
             # DPO pair: chosen=winner, rejected=loser, margin=score delta
             if kept:
-                dpo_pairs.append({
-                    "chosen": new_content,
-                    "rejected": current_content,
-                    "margin": round(new_pct - baseline_pct, 1),
-                })
+                dpo_pairs.append(
+                    {
+                        "chosen": new_content,
+                        "rejected": current_content,
+                        "margin": round(new_pct - baseline_pct, 1),
+                    }
+                )
                 current_content = new_content
                 baseline = result
                 baseline_pct = new_pct
                 rounds_without_improvement = 0
             else:
-                dpo_pairs.append({
-                    "chosen": current_content,
-                    "rejected": new_content,
-                    "margin": round(baseline_pct - new_pct, 1),
-                })
+                dpo_pairs.append(
+                    {
+                        "chosen": current_content,
+                        "rejected": new_content,
+                        "margin": round(baseline_pct - new_pct, 1),
+                    }
+                )
                 rounds_without_improvement += 1
 
             # Collect SFT examples from successful traces in this round
             for trace in result.get("traces", []):
                 all_passed = all(r.get("passed", False) for r in trace.get("eval_results", []))
                 if all_passed and trace.get("output", "").strip():
-                    sft_examples.append({
-                        "instruction": new_content if kept else current_content,
-                        "input": trace.get("input", ""),
-                        "output": trace["output"],
-                    })
+                    sft_examples.append(
+                        {
+                            "instruction": new_content if kept else current_content,
+                            "input": trace.get("input", ""),
+                            "output": trace["output"],
+                        }
+                    )
 
             score_history.append(baseline_pct)
 
-            emit({
-                "type": "experiment_result",
-                "data": {
-                    **entry,
-                    "status": "kept" if kept else "discarded",
-                    "per_eval": result["per_eval"],
-                },
-            })
+            emit(
+                {
+                    "type": "experiment_result",
+                    "data": {
+                        **entry,
+                        "status": "kept" if kept else "discarded",
+                        "per_eval": result["per_eval"],
+                    },
+                }
+            )
 
             # Early exit if perfect score
             if baseline_pct >= 100.0:
@@ -774,31 +820,44 @@ def _strategy_stats(mutation_log: list) -> dict:
 
 # ── Optimizer factory ────────────────────────────────────────────────────────
 
-def create_optimizer(model_path: str, n_ctx: int = 4096, gemini_api_key: str = "") -> SkillOptimizer:
+
+def create_optimizer(
+    model_path: str, n_ctx: int = 4096, gemini_api_key: str = ""
+) -> SkillOptimizer:
     """Create the best available optimizer.
-    
+
     If google-adk is installed AND a Gemini API key is provided, uses the ADK
     optimizer with Gemini models. Otherwise falls back to local GGUF optimizer.
     """
     if gemini_api_key:
         try:
             from adk_optimizer import ADKSkillOptimizer
-            print("[skill_optimizer] Using Google ADK optimizer with Gemini", flush=True)  # xray: ignore[PY-004]
+
+            print(
+                "[skill_optimizer] Using Google ADK optimizer with Gemini", flush=True
+            )  # xray: ignore[PY-004]
             return ADKSkillOptimizer(api_key=gemini_api_key)
         except ImportError:  # xray: ignore[QUAL-002]
-            print("[skill_optimizer] google-adk not installed, falling back to local", flush=True)  # xray: ignore[PY-004]
+            print(
+                "[skill_optimizer] google-adk not installed, falling back to local", flush=True
+            )  # xray: ignore[PY-004]
         except Exception as e:
-            print(f"[skill_optimizer] ADK init failed ({e}), falling back to local", flush=True)  # xray: ignore[PY-004]
+            print(
+                f"[skill_optimizer] ADK init failed ({e}), falling back to local", flush=True
+            )  # xray: ignore[PY-004]
 
-    print(f"[skill_optimizer] Using local GGUF optimizer: {os.path.basename(model_path)}", flush=True)  # xray: ignore[PY-004]
+    print(
+        f"[skill_optimizer] Using local GGUF optimizer: {os.path.basename(model_path)}", flush=True
+    )  # xray: ignore[PY-004]
     return SkillOptimizer(model_path=model_path, n_ctx=n_ctx)
 
 
 # ── Training data export ─────────────────────────────────────────────────────
 
+
 def export_training_data(session_id: str) -> dict:
     """Export collected DPO and SFT training data from a completed session.
-    
+
     Returns: {"dpo_jsonl": str, "sft_jsonl": str}
     Raises ValueError if session not found or has no results.
     """
@@ -812,19 +871,29 @@ def export_training_data(session_id: str) -> dict:
 
     dpo_lines = []
     for pair in dpo_pairs:
-        dpo_lines.append(json.dumps({
-            "chosen": pair.get("chosen", ""),
-            "rejected": pair.get("rejected", ""),
-            "margin": pair.get("margin", 0),
-        }, ensure_ascii=False))
+        dpo_lines.append(
+            json.dumps(
+                {
+                    "chosen": pair.get("chosen", ""),
+                    "rejected": pair.get("rejected", ""),
+                    "margin": pair.get("margin", 0),
+                },
+                ensure_ascii=False,
+            )
+        )
 
     sft_lines = []
     for ex in sft_examples:
-        sft_lines.append(json.dumps({
-            "instruction": ex.get("instruction", ""),
-            "input": ex.get("input", ""),
-            "output": ex.get("output", ""),
-        }, ensure_ascii=False))
+        sft_lines.append(
+            json.dumps(
+                {
+                    "instruction": ex.get("instruction", ""),
+                    "input": ex.get("input", ""),
+                    "output": ex.get("output", ""),
+                },
+                ensure_ascii=False,
+            )
+        )
 
     return {
         "dpo_jsonl": "\n".join(dpo_lines),
@@ -833,6 +902,7 @@ def export_training_data(session_id: str) -> dict:
 
 
 # ── Example skills loader ───────────────────────────────────────────────────
+
 
 def get_example_skills_dir() -> str:
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "example_skills")
@@ -851,17 +921,19 @@ def list_example_skills() -> list[dict]:
             with open(skill_md, "r", encoding="utf-8") as f:
                 content = f.read()
             metadata = parse_skill_frontmatter(content)
-            examples.append({
-                "name": metadata.get("name", name),
-                "description": metadata.get("description", ""),
-                "path": name,
-            })
+            examples.append(
+                {
+                    "name": metadata.get("name", name),
+                    "description": metadata.get("description", ""),
+                    "path": name,
+                }
+            )
     return examples
 
 
 def load_example_skill(example_name: str) -> tuple[dict, list]:
     """Load an example skill by name. Returns (skill_files, file_list).
-    
+
     Raises ValueError on invalid/missing example.
     """
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", example_name):

@@ -43,6 +43,10 @@ indent-style = "space"
 exclude_dirs = [".venv", "venv", "__pycache__", "node_modules", "tests"]
 skips = ["B603", "B607"]  # subprocess with shell=False is fine
 
+[tool.pyright]
+pythonVersion = "3.14"
+extraPaths = ["../zen_core_libs"]  # sibling checkout, locally and in CI
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

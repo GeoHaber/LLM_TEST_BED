@@ -15,19 +15,17 @@ import json
 import os
 from typing import Any, Callable, Optional
 
-from pydantic import BaseModel, Field  # xray: ignore[SEC-015]
-
 from google.adk.agents import Agent  # xray: ignore[SEC-015]
 from google.adk.runners import Runner  # xray: ignore[SEC-015]
 from google.adk.sessions import InMemorySessionService  # xray: ignore[SEC-015]
 from google.genai import types  # xray: ignore[SEC-015]
 
 from skill_optimizer import (
+    ANALYST_SYSTEM,
+    EXECUTOR_SYSTEM,
+    MUTATOR_SYSTEM,
     FailureAnalysis,
     SkillMutation,
-    EXECUTOR_SYSTEM,
-    ANALYST_SYSTEM,
-    MUTATOR_SYSTEM,
     _extract_json,
     _strategy_stats,
 )
@@ -69,11 +67,13 @@ class ADKSkillOptimizer:
         self._call_id += 1
         uid = f"u{self._call_id}"
         runner = Runner(
-            agent=agent, app_name="skill_opt",
+            agent=agent,
+            app_name="skill_opt",
             session_service=self._session_service,
         )
         session = await self._session_service.create_session(
-            app_name="skill_opt", user_id=uid,
+            app_name="skill_opt",
+            user_id=uid,
         )
         text = ""
         async for event in runner.run_async(
@@ -95,6 +95,7 @@ class ADKSkillOptimizer:
     def analyze_skill(self, skill_files: dict) -> dict:
         """Generate test scenarios and eval criteria. Sync wrapper around async ADK."""
         import asyncio
+
         return asyncio.run(self._analyze_skill_async(skill_files))
 
     async def _analyze_skill_async(self, skill_files: dict) -> dict:
@@ -115,7 +116,8 @@ class ADKSkillOptimizer:
         ref_text = ""
         if refs:
             ref_text = "\n\nReference files:\n" + "\n---\n".join(
-                f"## {k}\n{v}" for k, v in refs.items()  # xray: ignore[QUAL-005]
+                f"## {k}\n{v}"
+                for k, v in refs.items()  # xray: ignore[QUAL-005]
             )
 
         prompt = (
@@ -135,7 +137,9 @@ class ADKSkillOptimizer:
             f'"fail_condition": "what no looks like"}}]}}'
         )
 
-        result = await self._ask_json(self.executor, prompt, fallback={"scenarios": [], "evals": []})
+        result = await self._ask_json(
+            self.executor, prompt, fallback={"scenarios": [], "evals": []}
+        )
 
         if not isinstance(result, dict):
             result = {"scenarios": [], "evals": []}
@@ -163,6 +167,7 @@ class ADKSkillOptimizer:
     ) -> dict:
         """Sync wrapper for the async optimization loop."""
         import asyncio
+
         return asyncio.run(
             self._optimize_async(skill_files, scenarios, evals, max_rounds, callback)
         )
@@ -197,28 +202,32 @@ class ADKSkillOptimizer:
         baseline_pct = round(100 * baseline["passed"] / max(baseline["total"], 1), 1)
         score_history.append(baseline_pct)
 
-        emit({
-            "type": "baseline",
-            "data": {
-                "score": baseline_pct,
-                "passed": baseline["passed"],
-                "total": baseline["total"],
-                "per_eval": baseline["per_eval"],
-            },
-        })
+        emit(
+            {
+                "type": "baseline",
+                "data": {
+                    "score": baseline_pct,
+                    "passed": baseline["passed"],
+                    "total": baseline["total"],
+                    "per_eval": baseline["per_eval"],
+                },
+            }
+        )
 
         if baseline_pct >= 100.0:
-            emit({
-                "type": "complete",
-                "data": {
-                    "baseline_score": baseline_pct,
-                    "final_score": baseline_pct,
-                    "improved_skill_content": current_content,
-                    "score_history": score_history,
-                    "mutation_log": [],
-                    "strategy_stats": {},
-                },
-            })
+            emit(
+                {
+                    "type": "complete",
+                    "data": {
+                        "baseline_score": baseline_pct,
+                        "final_score": baseline_pct,
+                        "improved_skill_content": current_content,
+                        "score_history": score_history,
+                        "mutation_log": [],
+                        "strategy_stats": {},
+                    },
+                }
+            )
             return {
                 "baseline_score": baseline_pct,
                 "final_score": baseline_pct,
@@ -231,15 +240,19 @@ class ADKSkillOptimizer:
             emit({"type": "experiment_start", "data": {"round": rnd, "total_rounds": max_rounds}})
 
             # Analyst
-            analysis = await self._analyze_failures(current_content, scenarios, evals, baseline["details"])
-            emit({
-                "type": "analysis",
-                "data": {
-                    "round": rnd,
-                    "diagnosis": analysis.get("diagnosis", ""),
-                    "strategy": analysis.get("mutation_strategy", ""),
-                },
-            })
+            analysis = await self._analyze_failures(
+                current_content, scenarios, evals, baseline["details"]
+            )
+            emit(
+                {
+                    "type": "analysis",
+                    "data": {
+                        "round": rnd,
+                        "diagnosis": analysis.get("diagnosis", ""),
+                        "strategy": analysis.get("mutation_strategy", ""),
+                    },
+                }
+            )
 
             # Mutator
             mutation = await self._mutate_skill(current_content, analysis)
@@ -257,7 +270,12 @@ class ADKSkillOptimizer:
                     "kept": False,
                 }
                 mutation_log.append(entry)
-                emit({"type": "experiment_result", "data": {**entry, "status": "discarded", "per_eval": baseline["per_eval"]}})
+                emit(
+                    {
+                        "type": "experiment_result",
+                        "data": {**entry, "status": "discarded", "per_eval": baseline["per_eval"]},
+                    }
+                )
                 continue
 
             # Re-score
@@ -282,23 +300,34 @@ class ADKSkillOptimizer:
                 baseline_pct = new_pct
 
             score_history.append(baseline_pct)
-            emit({"type": "experiment_result", "data": {**entry, "status": "kept" if kept else "discarded", "per_eval": result["per_eval"]}})
+            emit(
+                {
+                    "type": "experiment_result",
+                    "data": {
+                        **entry,
+                        "status": "kept" if kept else "discarded",
+                        "per_eval": result["per_eval"],
+                    },
+                }
+            )
 
             if baseline_pct >= 100.0:
                 break
 
         final_pct = baseline_pct
-        emit({
-            "type": "complete",
-            "data": {
-                "baseline_score": score_history[0],
-                "final_score": final_pct,
-                "improved_skill_content": current_content,
-                "score_history": score_history,
-                "mutation_log": mutation_log,
-                "strategy_stats": _strategy_stats(mutation_log),
-            },
-        })
+        emit(
+            {
+                "type": "complete",
+                "data": {
+                    "baseline_score": score_history[0],
+                    "final_score": final_pct,
+                    "improved_skill_content": current_content,
+                    "score_history": score_history,
+                    "mutation_log": mutation_log,
+                    "strategy_stats": _strategy_stats(mutation_log),
+                },
+            }
+        )
 
         return {
             "baseline_score": score_history[0],

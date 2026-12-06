@@ -96,8 +96,7 @@ def _get(path: str, headers: dict | None = None, timeout: int = 5):
 def _post(path: str, payload: dict, timeout: int = 10):
     body = json.dumps(payload).encode()
     req = urllib.request.Request(
-        _BASE + path, data=body,
-        headers={"Content-Type": "application/json"}, method="POST"
+        _BASE + path, data=body, headers={"Content-Type": "application/json"}, method="POST"
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # nosec B310
@@ -124,39 +123,33 @@ def _options(path: str, headers: dict | None = None, timeout: int = 5):
 # 1. URL Validation — SSRF Prevention
 # ==============================================================================
 
+
 class TestSSRFPrevention:
     """All download URL paths must be validated to prevent SSRF."""
 
     def test_validate_download_url_is_exposed(self):
-        assert hasattr(cb, "validate_download_url"), \
+        assert hasattr(cb, "validate_download_url"), (
             "validate_download_url must be a public function"
+        )
 
     # ── Should ALLOW ──────────────────────────────────────────────────────────
     def test_allows_huggingface_https(self):
-        assert cb.validate_download_url(
-            "https://huggingface.co/bartowski/model.gguf"
-        ) is True
+        assert cb.validate_download_url("https://huggingface.co/bartowski/model.gguf") is True
 
     def test_allows_cdn_lfs_huggingface(self):
-        assert cb.validate_download_url(
-            "https://cdn-lfs.huggingface.co/path/to/file"
-        ) is True
+        assert cb.validate_download_url("https://cdn-lfs.huggingface.co/path/to/file") is True
 
     def test_allows_github_objects(self):
-        assert cb.validate_download_url(
-            "https://objects.githubusercontent.com/file.gguf"
-        ) is True
+        assert cb.validate_download_url("https://objects.githubusercontent.com/file.gguf") is True
 
     def test_allows_github_releases(self):
-        assert cb.validate_download_url(
-            "https://releases.githubusercontent.com/file.gguf"
-        ) is True
+        assert cb.validate_download_url("https://releases.githubusercontent.com/file.gguf") is True
 
     # ── Should BLOCK ──────────────────────────────────────────────────────────
     def test_blocks_http(self):
-        assert cb.validate_download_url(
-            "http://huggingface.co/model.gguf"
-        ) is False, "HTTP must be blocked — only HTTPS"
+        assert cb.validate_download_url("http://huggingface.co/model.gguf") is False, (
+            "HTTP must be blocked — only HTTPS"
+        )
 
     def test_blocks_localhost(self):
         for url in [
@@ -164,28 +157,27 @@ class TestSSRFPrevention:
             "https://127.0.0.1/model.gguf",
             "https://0.0.0.0/model.gguf",
         ]:
-            assert cb.validate_download_url(url) is False, \
-                f"Localhost URL must be blocked: {url}"
+            assert cb.validate_download_url(url) is False, f"Localhost URL must be blocked: {url}"
 
     def test_blocks_private_ip_192(self):
-        assert cb.validate_download_url(
-            "https://192.168.1.1/model.gguf"
-        ) is False, "Private IP 192.168.x.x must be blocked"
+        assert cb.validate_download_url("https://192.168.1.1/model.gguf") is False, (
+            "Private IP 192.168.x.x must be blocked"
+        )
 
     def test_blocks_private_ip_10(self):
-        assert cb.validate_download_url(
-            "https://10.0.0.1/model.gguf"
-        ) is False, "Private IP 10.x.x.x must be blocked"
+        assert cb.validate_download_url("https://10.0.0.1/model.gguf") is False, (
+            "Private IP 10.x.x.x must be blocked"
+        )
 
     def test_blocks_private_ip_172(self):
-        assert cb.validate_download_url(
-            "https://172.16.0.1/model.gguf"
-        ) is False, "Private IP 172.16-31.x.x must be blocked"
+        assert cb.validate_download_url("https://172.16.0.1/model.gguf") is False, (
+            "Private IP 172.16-31.x.x must be blocked"
+        )
 
     def test_blocks_unknown_host(self):
-        assert cb.validate_download_url(
-            "https://random-cdn.example.com/model.gguf"
-        ) is False, "Unknown host must be blocked"
+        assert cb.validate_download_url("https://random-cdn.example.com/model.gguf") is False, (
+            "Unknown host must be blocked"
+        )
 
     def test_blocks_ftp(self):
         assert cb.validate_download_url("ftp://huggingface.co/file") is False
@@ -205,6 +197,7 @@ class TestSSRFPrevention:
 # 2. Model Path Safety (path-traversal prevention)
 # ==============================================================================
 
+
 class TestModelPathSafety:
     """_is_safe_model_path must block paths outside configured model_dirs."""
 
@@ -215,30 +208,30 @@ class TestModelPathSafety:
         os.makedirs(cls._ALLOWED_DIR, exist_ok=True)
 
     def test_rejects_etc_passwd(self):
-        assert not cb._is_safe_model_path(
-            "/etc/passwd", [self._ALLOWED_DIR]
-        ), "Path traversal to /etc/passwd must be blocked"
+        assert not cb._is_safe_model_path("/etc/passwd", [self._ALLOWED_DIR]), (
+            "Path traversal to /etc/passwd must be blocked"
+        )
 
     def test_rejects_path_traversal_with_dotdot(self):
         malicious = os.path.join(self._ALLOWED_DIR, "..", "sensitive.gguf")
-        assert not cb._is_safe_model_path(
-            malicious, [self._ALLOWED_DIR]
-        ), "Path traversal with .. must be blocked"
+        assert not cb._is_safe_model_path(malicious, [self._ALLOWED_DIR]), (
+            "Path traversal with .. must be blocked"
+        )
 
     def test_rejects_non_gguf_extension(self):
         path = os.path.join(self._ALLOWED_DIR, "notamodel.txt")
-        assert not cb._is_safe_model_path(
-            path, [self._ALLOWED_DIR]
-        ), "Non-.gguf extension must be rejected"
+        assert not cb._is_safe_model_path(path, [self._ALLOWED_DIR]), (
+            "Non-.gguf extension must be rejected"
+        )
 
     def test_accepts_valid_path_inside_dir(self):
         # Create a dummy gguf file to test against
         dummy = os.path.join(self._ALLOWED_DIR, "test.gguf")
         with open(dummy, "wb") as f:
             f.write(b"\x00" * 10)
-        assert cb._is_safe_model_path(
-            dummy, [self._ALLOWED_DIR]
-        ), "Valid .gguf inside allowed dir must be accepted"
+        assert cb._is_safe_model_path(dummy, [self._ALLOWED_DIR]), (
+            "Valid .gguf inside allowed dir must be accepted"
+        )
         os.remove(dummy)
 
     def test_rejects_empty_path(self):
@@ -255,6 +248,7 @@ class TestModelPathSafety:
 # 3. Judge Score Extraction — Exhaustive
 # ==============================================================================
 
+
 class TestJudgeScoreExtraction:
     """extract_judge_scores must be robust across all real-world LLM output patterns."""
 
@@ -265,12 +259,12 @@ class TestJudgeScoreExtraction:
         assert r["accuracy"] == 7.0
 
     def test_markdown_fence_json(self):
-        raw = "```json\n{\"overall\":7,\"accuracy\":6}\n```"
+        raw = '```json\n{"overall":7,"accuracy":6}\n```'
         r = cb.extract_judge_scores(raw)
         assert r["overall"] == 7.0
 
     def test_markdown_fence_no_language_tag(self):
-        raw = "```\n{\"overall\":5}\n```"
+        raw = '```\n{"overall":5}\n```'
         r = cb.extract_judge_scores(raw)
         assert r["overall"] == 5.0
 
@@ -347,6 +341,7 @@ class TestJudgeScoreExtraction:
 # 4. Rate Limiter Correctness
 # ==============================================================================
 
+
 class TestRateLimiter:
     """_RateLimiter must enforce per-IP sliding-window limits accurately."""
 
@@ -388,9 +383,11 @@ class TestRateLimiter:
         """Multiple threads hammering the same limiter must not corrupt state."""
         rl = cb._RateLimiter(max_requests=50, window_sec=60)
         results = []
+
         def _hammer():
             for _ in range(10):
                 results.append(rl.allow("shared_ip"))
+
         threads = [threading.Thread(target=_hammer) for _ in range(10)]
         for t in threads:
             t.start()
@@ -404,6 +401,7 @@ class TestRateLimiter:
 # 5. Token Counting Accuracy
 # ==============================================================================
 
+
 class TestTokenCounting:
     """count_tokens must be meaningfully more accurate than naive word split."""
 
@@ -414,9 +412,9 @@ class TestTokenCounting:
         assert cb.count_tokens("") == 0
 
     def test_contraction_more_than_one_word(self):
-        """"don't" is 1 word but 2+ tokens."""
-        single_word = "dont"      # no contraction → 1 token/word
-        contraction = "don't"     # → typically 2 tokens ("don" + "'t")
+        """ "don't" is 1 word but 2+ tokens."""
+        single_word = "dont"  # no contraction → 1 token/word
+        contraction = "don't"  # → typically 2 tokens ("don" + "'t")
         # Token ratio for contraction should be >= 1.5 vs simple word
         # OR token counts differ
         t1 = cb.count_tokens(single_word)
@@ -428,16 +426,16 @@ class TestTokenCounting:
         """'Hello, world!' should have more tokens than just 'Hello world'"""
         plain = "Hello world"
         punct = "Hello, world!"
-        assert cb.count_tokens(punct) >= cb.count_tokens(plain), \
+        assert cb.count_tokens(punct) >= cb.count_tokens(plain), (
             "Punctuation should add tokens, not fewer"
+        )
 
     def test_long_text_reasonable_range(self):
         text = "The quick brown fox jumps over the lazy dog. " * 100
         n = cb.count_tokens(text)
         words = len(text.split())
         # Token count is typically 1.1–1.5× word count for English
-        assert 0.5 * words < n < 3.0 * words, \
-            f"Token count {n} is unreasonable for {words} words"
+        assert 0.5 * words < n < 3.0 * words, f"Token count {n} is unreasonable for {words} words"
 
     def test_unicode_no_crash(self):
         cb.count_tokens("日本語テスト — Héllo wörld — مرحبا")
@@ -457,13 +455,24 @@ class TestTokenCounting:
 # 6. System Info Completeness
 # ==============================================================================
 
+
 class TestSystemInfoAPI:
     """get_system_info must return all documented fields."""
 
     REQUIRED_KEYS = {
-        "cpu_brand", "cpu_count", "cpu_name", "cpu_avx2", "cpu_avx512",
-        "memory_gb", "gpus", "has_llama_cpp", "llama_cpp_version",
-        "recommended_build", "model_count", "models", "timestamp",
+        "cpu_brand",
+        "cpu_count",
+        "cpu_name",
+        "cpu_avx2",
+        "cpu_avx512",
+        "memory_gb",
+        "gpus",
+        "has_llama_cpp",
+        "llama_cpp_version",
+        "recommended_build",
+        "model_count",
+        "models",
+        "timestamp",
     }
 
     def test_all_required_keys_present(self):
@@ -504,13 +513,13 @@ class TestSystemInfoAPI:
 
     def test_model_count_matches_models_list(self):
         info = cb.get_system_info([])
-        assert info["model_count"] == len(info["models"]), \
-            "model_count must equal len(models)"
+        assert info["model_count"] == len(info["models"]), "model_count must equal len(models)"
 
 
 # ==============================================================================
 # 7. HTTP API Surface — All Endpoints
 # ==============================================================================
+
 
 class TestHTTPAPISurface:
     """All documented endpoints must exist and return correct status codes."""
@@ -533,8 +542,12 @@ class TestHTTPAPISurface:
     def test_config_endpoint(self):
         status, _, body = _get("/__config")
         assert status == 200
-        for key in ("default_inference_timeout", "max_inference_timeout",
-                    "max_prompt_tokens", "rate_limit"):
+        for key in (
+            "default_inference_timeout",
+            "max_inference_timeout",
+            "max_prompt_tokens",
+            "rate_limit",
+        ):
             assert key in body, f"/__config missing key: {key}"
 
     def test_config_rate_limit_structure(self):
@@ -552,8 +565,9 @@ class TestHTTPAPISurface:
         except urllib.error.HTTPError as e:
             status = e.code
             ctype = ""
-        assert status in (200, 404), \
+        assert status in (200, 404), (
             "Root path should return 200 (HTML served) or 404 (if HTML file missing)"
+        )
         if status == 200:
             assert "html" in ctype.lower(), "Root path must return HTML content-type"
 
@@ -587,10 +601,13 @@ class TestHTTPAPISurface:
         assert status == 404
 
     def test_cors_options_preflight(self):
-        status, headers = _options("/__comparison/mixed", headers={
-            "Origin": "http://127.0.0.1:8123",
-            "Access-Control-Request-Method": "POST",
-        })
+        status, headers = _options(
+            "/__comparison/mixed",
+            headers={
+                "Origin": "http://127.0.0.1:8123",
+                "Access-Control-Request-Method": "POST",
+            },
+        )
         assert status == 204
         assert "Access-Control-Allow-Methods" in headers
 
@@ -599,7 +616,7 @@ class TestHTTPAPISurface:
             _BASE + "/__comparison/mixed",
             data=b"NOT JSON",
             headers={"Content-Type": "application/json"},
-            method="POST"
+            method="POST",
         )
         try:
             with urllib.request.urlopen(req, timeout=5) as r:  # nosec B310
@@ -612,44 +629,54 @@ class TestHTTPAPISurface:
         """A prompt with >MAX_PROMPT_TOKENS tokens must be rejected."""
         # ~10000 words will definitely exceed 8192 tokens
         huge_prompt = "word " * 20000
-        status, _, body = _post("/__comparison/mixed", {
-            "prompt": huge_prompt,
-            "local_models": [],
-            "online_models": [],
-        })
+        status, _, body = _post(
+            "/__comparison/mixed",
+            {
+                "prompt": huge_prompt,
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         assert status == 400
         assert "error" in body
 
     def test_comparison_empty_models_returns_empty_results(self):
         """Comparison with no models should return empty responses list."""
-        status, _, body = _post("/__comparison/mixed", {
-            "prompt": "Hello",
-            "local_models": [],
-            "online_models": [],
-        })
+        status, _, body = _post(
+            "/__comparison/mixed",
+            {
+                "prompt": "Hello",
+                "local_models": [],
+                "online_models": [],
+            },
+        )
         assert status == 200
         assert body.get("responses", None) is not None
         assert isinstance(body["responses"], list)
         assert len(body["responses"]) == 0
 
     def test_chat_rejects_missing_model(self):
-        status, _, body = _post("/__chat", {
-            "model_path": "",
-            "messages": [{"role": "user", "content": "hi"}],
-        })
+        status, _, body = _post(
+            "/__chat",
+            {
+                "model_path": "",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
         assert status == 400
 
     def test_chat_rejects_nonexistent_model(self):
-        status, _, body = _post("/__chat", {
-            "model_path": "/totally/fake/model.gguf",
-            "messages": [{"role": "user", "content": "hi"}],
-        })
+        status, _, body = _post(
+            "/__chat",
+            {
+                "model_path": "/totally/fake/model.gguf",
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
         assert status in (400, 403)
 
     def test_install_llama_rejects_non_llama_cmd(self):
-        status, _, body = _post("/__install-llama", {
-            "pip": "pip install ransomware"
-        })
+        status, _, body = _post("/__install-llama", {"pip": "pip install ransomware"})
         assert status == 400
         assert body.get("ok") is False
 
@@ -687,6 +714,7 @@ class TestHTTPAPISurface:
 # 8. Question Bank Count
 # ==============================================================================
 
+
 class TestQuestionBank:
     """The HTML must contain ≥ 30 categorised questions in _QUESTION_BANK."""
 
@@ -695,8 +723,7 @@ class TestQuestionBank:
         cls.src = frontend_source()
 
     def test_question_bank_defined(self):
-        assert "_QUESTION_BANK" in self.src, \
-            "Frontend must define _QUESTION_BANK"
+        assert "_QUESTION_BANK" in self.src, "Frontend must define _QUESTION_BANK"
 
     def test_has_emergency_category(self):
         assert "emergency:" in self.src
@@ -715,14 +742,15 @@ class TestQuestionBank:
 
     def test_minimum_question_entries(self):
         """Count { q: entries — must have at least 25 questions."""
-        q_count = len(re.findall(r'\{\s*q\s*:', self.src))
-        assert q_count >= 25, \
-            f"Expected ≥25 questions in bank, found {q_count}. " \
+        q_count = len(re.findall(r"\{\s*q\s*:", self.src))
+        assert q_count >= 25, (
+            f"Expected ≥25 questions in bank, found {q_count}. "
             "README claims 100+ — add more questions or update the spec."
+        )
 
     def test_question_bank_note(self):
         """Document the actual count vs spec claim."""
-        q_count = len(re.findall(r'\{\s*q\s*:', self.src))
+        q_count = len(re.findall(r"\{\s*q\s*:", self.src))
         # This test always passes but records the real count
         print(f"\n  [INFO] Actual _QUESTION_BANK entries: {q_count} (spec claims 100+)")
         assert True
@@ -732,6 +760,7 @@ class TestQuestionBank:
 # 9. Judge Fallback Prompt — All Required JSON Keys
 # ==============================================================================
 
+
 class TestJudgeFallbackPrompt:
     """Default judge prompt must request all 5 scoring dimensions."""
 
@@ -740,9 +769,11 @@ class TestJudgeFallbackPrompt:
         cls.src = frontend_source()
 
     def test_judge_templates_defined(self):
-        assert "judgeTemplate" in self.src or "judge_template" in self.src or \
-               "judgeTemplates" in self.src, \
-               "Frontend must define judge templates"
+        assert (
+            "judgeTemplate" in self.src
+            or "judge_template" in self.src
+            or "judgeTemplates" in self.src
+        ), "Frontend must define judge templates"
 
     def test_judge_produces_overall_key(self):
         """extract_judge_scores always returns 'overall'."""
@@ -754,6 +785,7 @@ class TestJudgeFallbackPrompt:
 # ==============================================================================
 # 10. Model Scanning
 # ==============================================================================
+
 
 class TestModelScanning:
     """scan_models must correctly find/reject files."""
@@ -774,6 +806,7 @@ class TestModelScanning:
     @classmethod
     def teardown_class(cls):
         import shutil
+
         shutil.rmtree(cls._DIR, ignore_errors=True)
         cleanup_dir = os.path.join(REPO_ROOT, "models_test_dir")
         shutil.rmtree(cleanup_dir, ignore_errors=True)
@@ -842,6 +875,7 @@ class TestModelScanning:
         dups = [m for m in models if m["name"] == "dup_model.gguf"]
         assert len(dups) == 1, "Duplicate filename from two dirs must be deduplicated"
         import shutil
+
         shutil.rmtree(second_dir, ignore_errors=True)
 
     def _make_file_in(self, directory: str, name: str, size_mb: int = 100) -> str:
@@ -855,6 +889,7 @@ class TestModelScanning:
 # ==============================================================================
 # 11. CPU & GPU Detection
 # ==============================================================================
+
 
 class TestHardwareDetection:
     """Hardware detection functions must return correct types."""
@@ -899,13 +934,15 @@ class TestHardwareDetection:
         cpu = cb.get_cpu_info()
         gpus = cb.get_gpu_info()
         rec = cb.recommend_llama_build(cpu, gpus)
-        assert rec["pip"].startswith("pip ") or "pip" in rec["pip"], \
+        assert rec["pip"].startswith("pip ") or "pip" in rec["pip"], (
             "pip command must be a valid pip install command"
+        )
 
 
 # ==============================================================================
 # 12. Inference Timeout Clamping
 # ==============================================================================
+
 
 class TestInferenceTimeoutClamping:
     """Inference timeout must be clamped to a safe range."""
@@ -941,6 +978,7 @@ class TestInferenceTimeoutClamping:
 # 13. CORS Policy
 # ==============================================================================
 
+
 class TestCORSPolicy:
     """CORS must not use wildcard and must reflect localhost origins."""
 
@@ -949,20 +987,17 @@ class TestCORSPolicy:
         _start_once()
 
     def test_no_wildcard_cors(self):
-        _, headers, _ = _get("/__health",
-                              headers={"Origin": "http://localhost:8123"})
+        _, headers, _ = _get("/__health", headers={"Origin": "http://localhost:8123"})
         acao = headers.get("Access-Control-Allow-Origin", "")
         assert acao != "*", "CORS must NOT be wildcard '*'"
 
     def test_localhost_127_allowed(self):
-        _, headers, _ = _get("/__health",
-                              headers={"Origin": "http://127.0.0.1:8123"})
+        _, headers, _ = _get("/__health", headers={"Origin": "http://127.0.0.1:8123"})
         acao = headers.get("Access-Control-Allow-Origin", "")
         assert "127.0.0.1" in acao or "localhost" in acao
 
     def test_external_origin_not_reflected(self):
-        _, headers, _ = _get("/__health",
-                              headers={"Origin": "https://attacker.com"})
+        _, headers, _ = _get("/__health", headers={"Origin": "https://attacker.com"})
         acao = headers.get("Access-Control-Allow-Origin", "")
         assert "attacker.com" not in acao
 
@@ -973,8 +1008,7 @@ class TestCORSPolicy:
 
     def test_vary_header_present(self):
         """Vary: Origin must be set to prevent caching cross-origin issues."""
-        _, headers, _ = _get("/__health",
-                              headers={"Origin": "http://localhost:8123"})
+        _, headers, _ = _get("/__health", headers={"Origin": "http://localhost:8123"})
         vary = headers.get("Vary", "")
         assert "Origin" in vary, "Vary: Origin header must be present"
 
@@ -982,6 +1016,7 @@ class TestCORSPolicy:
 # ==============================================================================
 # 14. Frontend HTML Validation
 # ==============================================================================
+
 
 class TestFrontendHTML:
     """model_comparator.html must contain all required UI elements."""
@@ -1012,8 +1047,7 @@ class TestFrontendHTML:
         assert "rtl" in self.src, "RTL language support required"
 
     def test_hebrew_language(self):
-        assert "he:" in self.src or "rtl" in self.src, \
-            "Hebrew RTL support must be present"
+        assert "he:" in self.src or "rtl" in self.src, "Hebrew RTL support must be present"
 
     def test_arabic_language(self):
         assert "ar:" in self.src, "Arabic language support must be present"
@@ -1028,24 +1062,26 @@ class TestFrontendHTML:
         assert "__comparison/mixed" in self.src
 
     def test_model_library_render_function(self):
-        assert "populateModelLibrary" in self.src, \
+        assert "populateModelLibrary" in self.src, (
             "Frontend must define populateModelLibrary() (or equivalent) to render model chips"
+        )
 
     def test_download_section_exists(self):
         assert "__download-model" in self.src
 
     def test_eschtml_function_for_xss(self):
-        assert "escHtml" in self.src or "escapeHtml" in self.src, \
+        assert "escHtml" in self.src or "escapeHtml" in self.src, (
             "HTML escape function must exist to prevent XSS"
+        )
 
     def test_eschtml_used_in_discover_results(self):
         """escHtml/_escHtml must be called when rendering externally-sourced data."""
         # The discover results renderer uses _escHtml() for model IDs from HF API
-        assert "_escHtml" in self.src or "escHtml" in self.src, \
-            "An HTML escape helper must exist"
+        assert "_escHtml" in self.src or "escHtml" in self.src, "An HTML escape helper must exist"
         # Verify it's actually used in the network-data renderer
-        assert "_escHtml(m.id" in self.src or "escHtml(" in self.src, \
+        assert "_escHtml(m.id" in self.src or "escHtml(" in self.src, (
             "_escHtml must be called when rendering externally-sourced data"
+        )
 
     def test_question_bank_categories_displayed(self):
         for category in ["emergency", "coding", "reasoning"]:
@@ -1064,6 +1100,7 @@ class TestFrontendHTML:
 # ==============================================================================
 # 15. Model Discovery
 # ==============================================================================
+
 
 class TestModelDiscovery:
     """_discover_hf_models caching and output shape."""
@@ -1099,6 +1136,7 @@ class TestModelDiscovery:
 # 16. Install Job Management
 # ==============================================================================
 
+
 class TestInstallJobManagement:
     """_install_jobs tracking is correct."""
 
@@ -1114,15 +1152,11 @@ class TestInstallJobManagement:
         assert hasattr(cb, "_install_lock")
 
     def test_install_rejects_non_llama_cmd(self):
-        status, _, body = _post("/__install-llama", {
-            "pip": "pip install someotherthing"
-        })
+        status, _, body = _post("/__install-llama", {"pip": "pip install someotherthing"})
         assert status == 400
 
     def test_valid_install_returns_job_id(self):
-        status, _, body = _post("/__install-llama", {
-            "pip": "pip install llama-cpp-python"
-        })
+        status, _, body = _post("/__install-llama", {"pip": "pip install llama-cpp-python"})
         assert status == 200
         assert "job_id" in body
         job_id = body["job_id"]
@@ -1136,6 +1170,7 @@ class TestInstallJobManagement:
 # ==============================================================================
 # 17. Download Job Management
 # ==============================================================================
+
 
 class TestDownloadJobManagement:
     """_download_jobs tracking and SSRF-safe URL handling."""
@@ -1154,9 +1189,12 @@ class TestDownloadJobManagement:
 
     def test_download_invalid_url_rejected_in_background(self):
         """Direct localhost URL should fail SSRF check in the background worker."""
-        status, _, body = _post("/__download-model", {
-            "model": "https://localhost/evil.gguf",
-        })
+        status, _, body = _post(
+            "/__download-model",
+            {
+                "model": "https://localhost/evil.gguf",
+            },
+        )
         # POST returns 200 with job_id immediately
         assert status == 200
         job_id = body.get("job_id", "")
@@ -1164,8 +1202,7 @@ class TestDownloadJobManagement:
             # Wait for background to process
             time.sleep(0.5)
             _, _, job = _get(f"/__download-status?job={job_id}")
-            assert job.get("state") == "error", \
-                "localhost download URL must result in error state"
+            assert job.get("state") == "error", "localhost download URL must result in error state"
 
 
 # ==============================================================================
@@ -1176,6 +1213,7 @@ class TestDownloadJobManagement:
 # 19. Model Directory Config (doc vs code)
 # ==============================================================================
 
+
 class TestModelDirConfig:
     """Verify documented vs actual model directory."""
 
@@ -1184,18 +1222,17 @@ class TestModelDirConfig:
         src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
         with open(src_path, encoding="utf-8") as f:
             src = f.read()
-        assert "ZENAI_MODEL_DIR" in src, \
+        assert "ZENAI_MODEL_DIR" in src, (
             "ZENAI_MODEL_DIR env var must be supported for custom model paths"
+        )
 
     def test_fallback_uses_home_ai_models(self):
         """Default model dir must be documented consistently."""
-        from pathlib import Path
         src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
         with open(src_path, encoding="utf-8") as f:
             src = f.read()
         # Backend uses Path.home() / "AI" / "Models"
-        assert '"AI"' in src or "'AI'" in src, \
-            "Default model dir must reference ~/AI/Models"
+        assert '"AI"' in src or "'AI'" in src, "Default model dir must reference ~/AI/Models"
 
     def test_readme_and_code_dir_consistency(self):
         """README says C:\\AI\\Models but code uses ~/AI/Models.
@@ -1213,11 +1250,12 @@ class TestModelDirConfig:
 
         if readme_mentions_c_ai and src_uses_home:
             import warnings
+
             warnings.warn(
                 "DOCUMENTATION BUG: README says 'C:\\AI\\Models' but backend uses "
                 "Path.home() / 'AI' / 'Models'. These only match if the user's home "
                 "is C:\\. Update README.md to say '~/AI/Models' or set ZENAI_MODEL_DIR=C:\\AI\\Models.",
-                UserWarning
+                UserWarning,
             )
         # Always pass — this is a documentation issue, not a code failure
         assert True
@@ -1226,6 +1264,7 @@ class TestModelDirConfig:
 # ==============================================================================
 # 20. Run_me.bat Correctness
 # ==============================================================================
+
 
 class TestRunMeBat:
     """Run_me.bat must reference the correct port and script."""
@@ -1246,5 +1285,6 @@ class TestRunMeBat:
         assert "127.0.0.1:8123" in self.bat
 
     def test_kills_old_server_on_same_port(self):
-        assert "taskkill" in self.bat or "netstat" in self.bat, \
+        assert "taskkill" in self.bat or "netstat" in self.bat, (
             "Run_me.bat should clean up old server processes"
+        )
