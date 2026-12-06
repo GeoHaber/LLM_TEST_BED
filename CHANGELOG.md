@@ -16,6 +16,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Saving a conversation twice doubled its turns
 - A human score of 0 was dropped as "no score"
 - Skill Lab SFT examples from a rejected round named the old skill as their instruction; the instruction is now the skill that produced the output
+- The GGUF header cache never filled: `gguf` was not a declared dependency, so the background reader died on the first model (no architecture or trained context in the model list, and the context cap never applied). `gguf==0.19.0` is now declared (0.10.0 imports the undeclared `sentencepiece`)
+- Every model scan started another header-reading thread while one was still running; one fill runs at a time now
+- The suite no longer writes the shared `~/.zen_core_libs/.gguf_meta_cache.json`, and a crash in a background thread now fails the test instead of becoming a warning
 - Judge correlation was reported as 0.0 when it is undefined (fewer than 3 rated rows, or no variance); it is now `None` and the page shows `---`
 
 - `_build_messages()` helper — automatic system-role folding for Gemma, Olmo, and CodeLlama models that reject the `system` chat role

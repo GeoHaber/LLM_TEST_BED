@@ -151,3 +151,22 @@ The operator chose to wire them rather than delete them. Wiring them showed that
 - Tests: `tests/test_eval_studio_wiring.py` (23). It runs the page's own functions in node against the suite server. All 5 page tests fail on the old page, and the backend tests failed before the change.
 - Suite: 1059 passed.
 - X-Ray follow-up: there is no rule for a frontend reading a field that the route it calls never returns. That class hid four broken panels. It has been filed to the X_Ray_v4 notes.
+
+## Round 10: the background thread that died on every run
+
+The suite printed `PytestUnhandledThreadExceptionWarning` 40 times. In each one, `background_fill_gguf_cache` died on `ModuleNotFoundError: No module named 'gguf'`.
+
+- **Real, fixed: `gguf` was never declared.** zen_core_libs imports it lazily inside `read_gguf_header`, and its `except` does not cover `ImportError`. So the thread died on the first uncached model. The cache never filled, the model list had no architecture or trained context, and `_effective_n_ctx_for_path` never capped `n_ctx`. The app worked only under an interpreter where `gguf` happened to be installed. `gguf==0.19.0` is now in pyproject, requirements and CI. 0.10.0 (the version installed globally) imports `sentencepiece` without declaring it.
+- **Real, fixed: one fill at a time.** Every `/__system-info` scan started another fill thread over the whole model folder while the last one was still running. One header takes 8 to 15 s to parse, because the reader walks the whole tokenizer vocabulary. `_start_gguf_fill` now skips the start while a fill is alive.
+- **Hidden by the crash: the suite would have written a shared store.** Once the thread worked, every scan in the suite would have written `~/.zen_core_libs/.gguf_meta_cache.json`. Other apps share that file. conftest now points it at the suite's temp store, and `test_the_suite_never_writes_the_apps_own_stores` checks it.
+- **Guard:** `filterwarnings = error::pytest.PytestUnhandledThreadExceptionWarning`. A background-thread crash now fails the test it happened in, so it can no longer pass with a warning. With the guard on, the crash turned into 41 failures and errors.
+- Tests: `tests/test_gguf_header_cache.py`.
+  - Writes tiny GGUF files and reads their header through the app.
+  - Checks the cache location.
+  - Checks single-flight. That test fails as 3 == 1 without the guard.
+- Under test, scans do not fill the cache: they would read the real 86 GB model folder.
+- Suite: 1063 passed, in 37 s.
+- **Not fixed here (zen_core_libs):**
+  - `read_gguf_header` should catch `ImportError` and keep the filename-inferred metadata.
+  - It should also read only the KV header rather than build a full `GGUFReader` (15 s per model).
+- **Found, not fixed: `Run_me.bat` falls back to `py -3`.** On this machine that is Python 3.14, without `zen_core_libs` or `gguf`, so the backend cannot start from the launcher. Which interpreter the launcher should use is an operator decision.

@@ -73,5 +73,10 @@ def test_the_suite_never_writes_the_apps_own_stores():
     import zen_eval
 
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    from zen_core_libs.llm import gguf_utils
+
+    # the GGUF header cache lives in the user's home and is shared with other apps
+    home_cache = os.path.join(os.path.expanduser("~"), ".zen_core_libs")
+    assert not os.path.abspath(gguf_utils._GGUF_META_CACHE_PATH).startswith(home_cache)
     for path in (zen_eval._DB_PATH, cb._DB_PATH):
         assert not os.path.abspath(path).startswith(root), path

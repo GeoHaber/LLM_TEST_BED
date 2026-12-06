@@ -258,7 +258,7 @@ All templates output a unified JSON schema: `overall · accuracy · reasoning ·
 ## 🧪 Tests
 
 ```bash
-# Run all 1,059 Python tests (~35 seconds). zen_core_libs is a sibling checkout, not installed:
+# Run all 1,063 Python tests (~35 seconds). zen_core_libs is a sibling checkout, not installed:
 PYTHONPATH=../zen_core_libs .venv/Scripts/python.exe -m pytest tests -q
 
 # Individual suites

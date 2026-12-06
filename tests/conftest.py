@@ -67,10 +67,22 @@ def wait_for_job(get, path: str) -> dict:
     return wait_until(finished, what=f"{path} finished")
 
 
+from zen_core_libs.llm import gguf_utils  # noqa: E402
+
+# The GGUF header cache defaults to ~/.zen_core_libs, which other apps share.
+gguf_utils._GGUF_META_CACHE_PATH = os.path.join(SUITE_STORE, "gguf_meta_cache.json")
+
 import comparator_backend as cb  # noqa: E402
 import zen_eval  # noqa: E402
 
 cb._DB_PATH = os.path.join(SUITE_STORE, "zen_results.db")
+
+# Model scans fill the GGUF header cache in a background thread. Under test they
+# don't: the scans see the real model folders (8-15 s per multi-GB header), and a
+# reader still holding a test's temp model file blocks its deletion on Windows.
+# tests/test_gguf_header_cache.py drives the fill and the starter directly.
+START_GGUF_FILL = cb._start_gguf_fill
+cb._start_gguf_fill = lambda paths: None
 cb._db_init()
 zen_eval.init_db()
 

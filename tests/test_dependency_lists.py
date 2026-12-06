@@ -30,6 +30,11 @@ def test_requirements_mirror_pyproject():
     assert _requirements() == _pyproject()
 
 
+def test_gguf_is_declared():
+    # zen_core_libs reads GGUF headers with it; without it the header cache never fills
+    assert any(d.startswith("gguf==") for d in _pyproject())
+
+
 def test_no_doc_lives_in_two_places():
     # docs/ once held byte-identical copies of root docs; one drifts the moment it is edited
     root_docs = {f for f in os.listdir(ROOT) if f.endswith(".md")}

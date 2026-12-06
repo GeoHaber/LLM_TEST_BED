@@ -46,7 +46,7 @@ jobs:
 
       - name: Install dependencies
         # Test deps only: the suite never loads llama-cpp-python (a native build).
-        run: pip install ../zen_core_libs psutil==7.2.1 huggingface_hub==0.36.0 pytest==9.0.2 pyright==1.1.410
+        run: pip install ../zen_core_libs gguf==0.19.0 psutil==7.2.1 huggingface_hub==0.36.0 pytest==9.0.2 pyright==1.1.410
 
       - name: Pyright type check
         run: pyright comparator_backend.py

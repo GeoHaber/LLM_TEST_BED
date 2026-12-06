@@ -164,8 +164,24 @@ def scan_gguf_models(dirs: list[str] | None = None) -> list[dict]:
     models.sort(key=lambda m: m["name"].lower())
     # Kick off background thread to fill GGUF header cache for next request
     if all_paths:
-        threading.Thread(target=background_fill_gguf_cache, args=(all_paths,), daemon=True).start()
+        _start_gguf_fill(all_paths)
     return models
+
+
+_gguf_fill_lock = threading.Lock()
+_gguf_fill_thread: threading.Thread | None = None
+
+
+def _start_gguf_fill(paths: list[str]) -> None:
+    """Read GGUF headers into the metadata cache in the background, one fill at a time."""
+    global _gguf_fill_thread
+    with _gguf_fill_lock:
+        if _gguf_fill_thread is not None and _gguf_fill_thread.is_alive():
+            return  # every scan asks; a running fill already covers these models
+        _gguf_fill_thread = threading.Thread(
+            target=background_fill_gguf_cache, args=(paths,), daemon=True, name="gguf-header-fill"
+        )
+        _gguf_fill_thread.start()
 
 
 _MODEL_CACHE_SIZE = int(os.environ.get("LLM_MODEL_CACHE_SIZE", "8"))
