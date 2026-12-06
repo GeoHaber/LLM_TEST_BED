@@ -20,6 +20,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from frontend_source import frontend_source
+
 # ─── Allow importing the backend from the parent directory ──────────────────
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -647,9 +649,7 @@ class TestFrontendEnhancements:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, "r", encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = frontend_source()
 
     # A4: Scenario cards
     def test_scenario_buttons_exist(self):
@@ -801,9 +801,7 @@ class TestModelDiscovery:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, "r", encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = frontend_source()
 
     def test_discover_tab_button(self):
         """Discover tab button must exist in download modal."""

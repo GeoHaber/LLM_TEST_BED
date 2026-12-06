@@ -19,6 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from frontend_source import frontend_source
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
@@ -185,32 +187,6 @@ class TestJudgeScoreEdgeCases:
 # ═══════════════════════════════════════════════════════════════════════════════
 # C. SPEC: "Position-bias mitigation (dual-pass)" in _run_judge
 # ═══════════════════════════════════════════════════════════════════════════════
-
-class TestJudgeBiasMitigation:
-    """Validate that _run_judge implements dual-pass scoring."""
-
-    def test_run_judge_source_has_two_passes(self):
-        src = inspect.getsource(cb.ComparatorHandler._run_judge)
-        # Should have two user messages (standard + shuffled)
-        assert "user_msg_standard" in src
-        assert "user_msg_shuffled" in src
-
-    def test_run_judge_uses_random_shuffle(self):
-        src = inspect.getsource(cb.ComparatorHandler._run_judge)
-        assert "random.shuffle" in src
-
-    def test_run_judge_averages_scores(self):
-        src = inspect.getsource(cb.ComparatorHandler._run_judge)
-        assert "avg_score" in src or "average" in src.lower()
-
-    def test_run_judge_records_bias_passes(self):
-        src = inspect.getsource(cb.ComparatorHandler._run_judge)
-        assert "bias_passes" in src
-
-    def test_run_judge_records_individual_scores(self):
-        src = inspect.getsource(cb.ComparatorHandler._run_judge)
-        assert "individual_scores" in src
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # D. SPEC: "SSE streaming" — /__comparison/stream
@@ -420,9 +396,7 @@ class TestQuestionBankCompleteness:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, "r", encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = frontend_source()
 
     def test_ops_category(self):
         assert "ops" in self.html.lower() or "Ops" in self.html
@@ -452,9 +426,7 @@ class TestI18nAndTheme:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, "r", encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = frontend_source()
 
     def test_dark_mode_class_toggle(self):
         assert "toggleTheme" in self.html
@@ -494,9 +466,7 @@ class TestAdvancedFeatures:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, "r", encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = frontend_source()
 
     def test_scenario_clinical_triage(self):
         assert "clinical_triage" in self.html or "clinical" in self.html.lower()

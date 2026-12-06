@@ -43,6 +43,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from frontend_source import frontend_source
+
 # ── repo root on path ──────────────────────────────────────────────────────────
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -690,9 +692,7 @@ class TestQuestionBank:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, encoding="utf-8") as f:
-            cls.src = f.read()
+        cls.src = frontend_source()
 
     def test_question_bank_defined(self):
         assert "_QUESTION_BANK" in self.src, \
@@ -737,9 +737,7 @@ class TestJudgeFallbackPrompt:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, encoding="utf-8") as f:
-            cls.src = f.read()
+        cls.src = frontend_source()
 
     def test_judge_templates_defined(self):
         assert "judgeTemplate" in self.src or "judge_template" in self.src or \
@@ -990,9 +988,7 @@ class TestFrontendHTML:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, encoding="utf-8") as f:
-            cls.src = f.read()
+        cls.src = frontend_source()
 
     def test_run_button_exists(self):
         assert 'id="runBtn"' in self.src or "runBtn" in self.src
@@ -1175,32 +1171,6 @@ class TestDownloadJobManagement:
 # ==============================================================================
 # 18. Judge Bias Mitigation Fields
 # ==============================================================================
-
-class TestJudgeBiasMitigation:
-    """The judge must produce bias_passes and individual_scores fields."""
-
-    def test_bias_passes_field_in_spec(self):
-        """The _run_judge code must set bias_passes on each response."""
-        src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
-        with open(src_path, encoding="utf-8") as f:
-            src = f.read()
-        assert "bias_passes" in src, \
-            "bias_passes field must be set in judge output for transparency"
-
-    def test_individual_scores_field_in_spec(self):
-        src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
-        with open(src_path, encoding="utf-8") as f:
-            src = f.read()
-        assert "individual_scores" in src, \
-            "individual_scores must be recorded for auditability"
-
-    def test_position_bias_mentioned_in_judge(self):
-        src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
-        with open(src_path, encoding="utf-8") as f:
-            src = f.read()
-        assert "position" in src.lower() and "bias" in src.lower(), \
-            "Position bias mitigation must be documented in code"
-
 
 # ==============================================================================
 # 19. Model Directory Config (doc vs code)

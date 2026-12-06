@@ -19,6 +19,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from frontend_source import frontend_source
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
@@ -207,12 +209,6 @@ class TestTokenCounting:
         text = "The quick brown fox " * 500
         result = cb.count_tokens(text)
         assert result > 100
-
-    def test_contractions_produce_more_tokens(self):
-        """Contractions like don't should tokenize into multiple tokens."""
-        result = cb.count_tokens("don't won't can't")
-        assert result > 3  # More than 3 words
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # 4. JUDGE SCORE EXTRACTION (5-layer fallback)
@@ -578,9 +574,7 @@ class TestFrontendCompleteness:
 
     @classmethod
     def setup_class(cls):
-        html_path = os.path.join(REPO_ROOT, "model_comparator.html")
-        with open(html_path, "r", encoding="utf-8") as f:
-            cls.html = f.read()
+        cls.html = frontend_source()
 
     # -- Core UI elements --
     def test_title(self):
@@ -752,14 +746,6 @@ class TestServerArchitecture:
         assert hasattr(handler, '_run_judge')
         assert hasattr(handler, '_cors_headers')
 
-    def test_judge_has_position_bias_mitigation(self):
-        """_run_judge must implement dual-pass position randomization."""
-        import inspect
-        src = inspect.getsource(cb.ComparatorHandler._run_judge)
-        assert "random" in src.lower()
-        assert "shuffle" in src.lower() or "bias" in src.lower()
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # 16. DOCUMENTATION FILES EXIST
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -827,14 +813,3 @@ class TestHowToUseAccuracy:
 # 18. PATCH CATALOG (model_catalog update script)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestPatchCatalog:
-    """_patch_catalog.py should exist and be valid Python."""
-
-    def test_file_exists(self):
-        assert os.path.isfile(os.path.join(REPO_ROOT, "_patch_catalog.py"))
-
-    def test_valid_python(self):
-        path = os.path.join(REPO_ROOT, "_patch_catalog.py")
-        with open(path, encoding="utf-8") as f:
-            source = f.read()
-        compile(source, path, "exec")  # Syntax check

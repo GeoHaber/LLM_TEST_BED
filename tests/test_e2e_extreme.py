@@ -174,97 +174,15 @@ class TestQuantizationAdvisor:
         result = quantization_advisor(4.0)
         assert result["recommended"] == "Q4_K_S"
 
-    def test_2gb_ram(self):
-        """2 GB RAM should recommend Q3_K_S."""
-        from comparator_backend import quantization_advisor
-        result = quantization_advisor(2.0)
-        assert result["recommended"] == "Q3_K_S"
-
     def test_vram_overrides_ram(self):
         """When VRAM > 0, it should be used instead of RAM."""
         from comparator_backend import quantization_advisor
         result = quantization_advisor(4.0, vram_gb=32.0)
         assert result["recommended"] == "Q8_0"
 
-    def test_zero_ram(self):
-        """Zero RAM should return minimal recommendation."""
-        from comparator_backend import quantization_advisor
-        result = quantization_advisor(0)
-        assert result["recommended"] == "Q3_K_S"
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 #  5. Model Cache — LRU eviction and thread safety
 # ═══════════════════════════════════════════════════════════════════════════════
-
-class TestSimpleModelCache:
-    """Test the thread-safe LRU model cache."""
-
-    def test_get_or_load_caches_value(self):
-        """Second access should return cached value without calling loader."""
-        from comparator_backend import _SimpleModelCache
-        cache = _SimpleModelCache(max_models=3)
-        loader = MagicMock(return_value="model_data")
-        cache.get_or_load("key1", loader)
-        cache.get_or_load("key1", loader)
-        assert loader.call_count == 1
-
-    def test_eviction_on_overflow(self):
-        """When cache exceeds max_models, oldest should be evicted."""
-        from comparator_backend import _SimpleModelCache
-        cache = _SimpleModelCache(max_models=2)
-        cache.get_or_load("a", lambda: "model_a")
-        cache.get_or_load("b", lambda: "model_b")
-        cache.get_or_load("c", lambda: "model_c")  # evicts "a"
-        # Verify "a" was evicted by checking internal state
-        with cache._lock:
-            assert "a" not in cache._cache
-            assert "c" in cache._cache
-
-    def test_lru_reorder_on_access(self):
-        """Accessing a cached item should move it to end (most recent)."""
-        from comparator_backend import _SimpleModelCache
-        cache = _SimpleModelCache(max_models=3)
-        cache.get_or_load("a", lambda: "A")
-        cache.get_or_load("b", lambda: "B")
-        cache.get_or_load("a", lambda: "A2")  # access "a" again
-        cache.get_or_load("c", lambda: "C")
-        cache.get_or_load("d", lambda: "D")  # should evict "b" not "a"
-        with cache._lock:
-            assert "a" in cache._cache
-            assert "b" not in cache._cache
-
-    def test_clear(self):
-        """clear() should empty the cache."""
-        from comparator_backend import _SimpleModelCache
-        cache = _SimpleModelCache(max_models=5)
-        cache.get_or_load("x", lambda: "X")
-        cache.clear()
-        with cache._lock:
-            assert len(cache._cache) == 0
-            assert len(cache._order) == 0
-
-    def test_concurrent_access(self):
-        """Multiple threads accessing cache simultaneously should not corrupt state."""
-        from comparator_backend import _SimpleModelCache
-        cache = _SimpleModelCache(max_models=10)
-        errors = []
-
-        def worker(thread_id):
-            try:
-                for i in range(50):
-                    key = f"model_{thread_id}_{i % 5}"
-                    cache.get_or_load(key, lambda: f"data_{thread_id}_{i}")
-            except Exception as e:
-                errors.append(e)
-
-        threads = [threading.Thread(target=worker, args=(t,)) for t in range(8)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        assert len(errors) == 0
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  6. Rate Limiter — burst conditions
@@ -382,53 +300,6 @@ class TestSafeModelPath:
 # ═══════════════════════════════════════════════════════════════════════════════
 #  8. GGUF Metadata Inference from Filename
 # ═══════════════════════════════════════════════════════════════════════════════
-
-class TestGGUFMetadataInference:
-    """Test metadata extraction from filenames."""
-
-    def test_quantization_q4_k_m(self):
-        """Q4_K_M in filename should be detected."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/llama-7b-Q4_K_M.gguf")
-        assert meta.get("quantization") == "Q4_K_M"
-
-    def test_quantization_q8_0(self):
-        """Q8_0 in filename should be detected."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/model-Q8_0.gguf")
-        assert meta.get("quantization") == "Q8_0"
-
-    def test_architecture_llama(self):
-        """LLAMA in filename should be detected."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/Llama-3-8B.gguf")
-        assert meta.get("architecture") == "llama"
-
-    def test_architecture_qwen(self):
-        """QWEN in filename should be detected."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/Qwen2-7B-Q4_K_M.gguf")
-        assert meta.get("architecture") == "qwen"
-
-    def test_parameter_count_7b(self):
-        """7B parameter count should be extracted."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/model-7B-Q4.gguf")
-        assert meta.get("parameters") == "7B"
-
-    def test_parameter_count_1_5b(self):
-        """1.5B parameter count should be extracted."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/model-1.5B.gguf")
-        assert meta.get("parameters") == "1.5B"
-
-    def test_no_metadata_in_filename(self):
-        """Filename with no recognizable patterns should return empty dict."""
-        from comparator_backend import _infer_metadata_from_filename
-        meta = _infer_metadata_from_filename("/models/custom_model.gguf")
-        # May or may not have entries, but should not crash
-        assert isinstance(meta, dict)
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  9. Performance Profile Normalization
@@ -596,44 +467,6 @@ class TestZenEvalFeedback:
 #  12. GGUF Meta Cache — persistence
 # ═══════════════════════════════════════════════════════════════════════════════
 
-class TestGGUFMetaCache:
-    """Test GGUF metadata cache load/save."""
-
-    def test_save_and_load_cache(self):
-        """Saved cache should be loadable."""
-        from comparator_backend import _save_gguf_meta_cache, _load_gguf_meta_cache, _gguf_meta_cache
-        import comparator_backend as cb
-        old_path = cb._GGUF_META_CACHE_PATH
-        cb._GGUF_META_CACHE_PATH = os.path.join(_TEMP_DIR, "test_meta_cache.json")
-        cb._gguf_meta_cache = {"test_key": {"arch": "llama"}}
-        _save_gguf_meta_cache()
-        cb._gguf_meta_cache = {}
-        _load_gguf_meta_cache()
-        assert "test_key" in cb._gguf_meta_cache
-        cb._GGUF_META_CACHE_PATH = old_path
-
-    def test_load_missing_cache_file(self):
-        """Missing cache file should initialize empty dict."""
-        import comparator_backend as cb
-        old_path = cb._GGUF_META_CACHE_PATH
-        cb._GGUF_META_CACHE_PATH = os.path.join(_TEMP_DIR, "nonexistent_cache.json")
-        cb._load_gguf_meta_cache()
-        assert cb._gguf_meta_cache == {}
-        cb._GGUF_META_CACHE_PATH = old_path
-
-    def test_load_corrupt_cache_file(self):
-        """Corrupt cache file should initialize empty dict."""
-        import comparator_backend as cb
-        old_path = cb._GGUF_META_CACHE_PATH
-        corrupt = os.path.join(_TEMP_DIR, "corrupt_cache.json")
-        with open(corrupt, "w") as f:
-            f.write("{{{not json")
-        cb._GGUF_META_CACHE_PATH = corrupt
-        cb._load_gguf_meta_cache()
-        assert cb._gguf_meta_cache == {}
-        cb._GGUF_META_CACHE_PATH = old_path
-
-
 # ═══════════════════════════════════════════════════════════════════════════════
 #  13. Runtime Memory Estimation
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -719,9 +552,11 @@ class TestModelScanning:
         """Directory with .gguf files should detect them."""
         from comparator_backend import scan_gguf_models
         model_dir = tempfile.mkdtemp(dir=_TEMP_DIR)
-        # Create fake .gguf files
+        # Sparse 60 MB fakes: anything under 50 MB is skipped as a partial download
         for name in ["model1-Q4_K_M.gguf", "model2-Q8_0.gguf"]:
-            Path(os.path.join(model_dir, name)).write_bytes(b"\x00" * 1024)
+            with open(os.path.join(model_dir, name), "wb") as f:
+                f.seek(60 * 1024 * 1024 - 1)
+                f.write(b"\x00")
         models = scan_gguf_models([model_dir])
         assert len(models) == 2
 

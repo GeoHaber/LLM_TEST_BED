@@ -18,6 +18,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from frontend_source import frontend_source
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
@@ -132,7 +134,7 @@ class TestConnectionErrorHandling:
         src = open(os.path.join(REPO_ROOT, "comparator_backend.py"),
                    encoding="utf-8").read()
         idx = src.find("def _sse(event")
-        block = src[idx:idx + 400]
+        block = src[idx:src.find("\n\n", idx)]  # the whole function, not a fixed window
         assert "ConnectionAbortedError" in block or "BrokenPipeError" in block, \
             "SSE _sse() should catch connection errors"
 
@@ -182,31 +184,26 @@ class TestModelBrowserSources:
     """Only sources with actual GGUF catalog APIs should be in the model browser."""
 
     def test_no_github_tab_in_download_modal(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         # There should be no GitHub tab button in the download modal
         assert "switchRepo('gh'" not in html, \
             "GitHub tab should be removed (no GGUF catalog API)"
 
     def test_no_github_section_in_download_modal(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         assert 'id="repo-gh"' not in html, \
             "GitHub section (repo-gh) should be removed"
 
     def test_huggingface_tab_exists(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         assert "switchRepo('hf'" in html
 
     def test_discover_tab_exists(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         assert "switchRepo('discover'" in html
 
     def test_modelscope_tab_exists(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         assert "switchRepo('ms'" in html
 
 
@@ -216,22 +213,19 @@ class TestLoadingSpinners:
     """UI should show spinning indicators during async operations."""
 
     def test_discover_grid_has_spinner(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         # The discover grid loading state should have animate-spin
         idx = html.find("discoverGrid")
         block = html[idx:idx + 500]
         assert "animate-spin" in block, "Discover grid should have a loading spinner"
 
     def test_catalog_grid_has_spinner(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         idx = html.find("catalogGrid")
         block = html[idx:idx + 500]
         assert "animate-spin" in block, "Catalog grid should have a loading spinner"
 
     def test_download_button_shows_spinner(self):
-        html = open(os.path.join(REPO_ROOT, "model_comparator.html"),
-                    encoding="utf-8").read()
+        html = frontend_source()
         assert "animate-spin" in html and "Starting" in html, \
             "Download button should show spinner while starting"

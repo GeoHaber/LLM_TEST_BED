@@ -215,8 +215,20 @@ def _run_endpoint_tests(model_dirs: list[str]) -> int:
     return failures
 
 
-def _run_inference_tests(model_dirs: list[str], max_models: int = 6) -> int:
-    """Run actual inference through up to max_models GGUF models."""
+def _llama_cpp_importable() -> bool:
+    try:
+        import llama_cpp  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def _run_inference_tests(model_dirs: list[str], max_models: int = 2) -> int:
+    """Run actual inference through the max_models smallest GGUF models.
+
+    Without llama_cpp there is nothing to infer with: the check becomes that
+    every model reports that error instead of a reply, and the output says
+    inference was NOT exercised."""
     failures = 0
     print("\n\033[1m── LLM INFERENCE TESTS ─────────────────────────────────────\033[0m")
 
@@ -227,7 +239,12 @@ def _run_inference_tests(model_dirs: list[str], max_models: int = 6) -> int:
         print("         Cannot run inference tests. Add models to the scan dirs.")
         return 0  # not a failure — just no data
 
-    picks = models[:max_models]
+    llama_ok = _llama_cpp_importable()
+    if not llama_ok:
+        print(f"  {WARN}  llama_cpp not importable: inference NOT exercised, "
+              "checking the backend refuses honestly")
+
+    picks = sorted(models, key=lambda m: m["size_gb"])[:max_models]
     print(f"  {INFO}  Found {len(models)} model(s), testing {len(picks)}:")
     for m in picks:
         print(f"         {m['name']}  ({m['size_gb']:.1f} GB)")
@@ -282,6 +299,13 @@ def _run_inference_tests(model_dirs: list[str], max_models: int = 6) -> int:
         tps = r.get("tokens_per_sec", 0)
         tok = r.get("tokens", 0)
         has_resp = bool(text) and not err
+
+        if not llama_ok:
+            # the reply text is a user-facing warning; what matters is the error and no tokens
+            refused = "not installed" in err and not tok
+            _check(refused, f"{name} refused without llama_cpp", err or f"replied: {text[:60]!r}")
+            failures += 0 if refused else 1
+            continue
 
         _check(
             has_resp,
@@ -415,10 +439,15 @@ def test_http_endpoints(model_dirs: list[str]) -> None:  # type: ignore[override
 
 
 def test_llm_inference(model_dirs: list[str]) -> None:  # type: ignore[override]
-    """Pytest: actual GGUF inference (skipped when no models are present)."""
+    """Pytest: actual GGUF inference. With no models or no llama_cpp it cannot
+    infer; it then says so as a warning in pytest's summary, not only in stdout."""
     _ensure_test_server(model_dirs)
     failures = _run_inference_tests(model_dirs)
     assert failures == 0, f"{failures} inference test(s) failed — see output above"
+    if not _llama_cpp_importable() or not cb.scan_models(model_dirs):
+        import warnings
+        warnings.warn("test_llm_inference: inference NOT exercised "
+                      "(llama_cpp not importable or no models found)", stacklevel=1)
 
 
 if __name__ == "__main__":

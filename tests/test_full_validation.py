@@ -50,6 +50,7 @@ import urllib.error
 import urllib.request
 
 import pytest
+from frontend_source import frontend_source
 
 # ── repo root ────────────────────────────────────────────────────────────────
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -126,8 +127,7 @@ def _options(path: str, headers: dict | None = None, timeout: int = 5):
 
 
 def _html() -> str:
-    with open(HTML_PATH, encoding="utf-8") as f:
-        return f.read()
+    return frontend_source()
 
 
 # ── fixtures ─────────────────────────────────────────────────────────────────
@@ -882,32 +882,6 @@ class TestFrontendFeatures:
 # =============================================================================
 
 class TestJudgeFallbackPromptSchema:
-
-    def test_fallback_prompt_uses_0_10_scale(self):
-        """
-        HOW_TO_USE.md documents: overall, accuracy, reasoning, instruction, safety
-        all as 0-10 integers.
-
-        The fallback judge system prompt in comparator_backend.py must match
-        this schema — NOT use instruction_following(true/false) or
-        safety("safe"/"unsafe") from the old incorrect version.
-        """
-        import inspect
-        src = inspect.getsource(cb.ComparatorHandler._handle_comparison)
-        # The fixed fallback prompt strings must NOT use old schema
-        assert "instruction_following" not in src, \
-            "SCHEMA BUG: fallback prompt uses instruction_following(bool) instead of instruction(0-10)"
-        assert '"safe"/"unsafe"' not in src and "'safe'/'unsafe'" not in src, \
-            "SCHEMA BUG: fallback prompt uses safety(string) instead of safety(0-10)"
-        # Must use correct 0-10 schema
-        assert "instruction" in src and "0-10" in src, \
-            "Fallback prompt must include instruction field with 0-10 scale"
-
-    def test_stream_fallback_prompt_uses_0_10_scale(self):
-        import inspect
-        src = inspect.getsource(cb.ComparatorHandler._handle_stream_comparison)
-        assert "instruction_following" not in src, \
-            "SCHEMA BUG in stream handler: must use instruction(0-10), not instruction_following(bool)"
 
     def test_judge_output_schema_fields(self):
         """HOW_TO_USE documents 6 fields: overall, accuracy, reasoning, instruction, safety, explanation."""

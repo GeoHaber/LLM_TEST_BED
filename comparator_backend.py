@@ -97,37 +97,67 @@ def _response_text(msg: dict, where: str) -> str:
 
 # ── Application-specific model scanning (enriched schema for API responses) ──
 
+# BitNet / IQ1-3 style quants need a special llama.cpp build and fail to load.
+_INCOMPATIBLE_QUANT_SUFFIXES = ("i2_s", "i1", "i2", "i3")
+_MIN_MODEL_BYTES = 50 * 1024 * 1024  # smaller is a partial download
+# Files that sit beside a model but cannot be chatted with on their own:
+# vision projectors, MTP draft heads, and shards 2..N of a split model.
+_NOT_A_CHAT_MODEL = re.compile(
+    r"^mmproj|(?:^|[-_.])mtp(?:[-_.]|$)|-(?!00001)\d{5}-of-\d{5}$", re.IGNORECASE
+)
+
 def scan_gguf_models(dirs: list[str] | None = None) -> list[dict]:
     """Scan directories for .gguf model files, enriched with GGUF metadata.
 
     Uses zen_core_libs primitives for metadata extraction and caching.
-    Returns dicts with keys: id, path, size_mb, name, architecture,
-    context_length, quantization, parameters, embedding_length.
+    Returns dicts sorted by name, with keys: id, path, name (the filename),
+    size_mb, size_gb, architecture, context_length, quantization, parameters,
+    embedding_length. Skips partial downloads (< 50 MB), quant formats stock
+    llama.cpp cannot load, projector/draft-head/later-shard files, and a
+    filename already found in an earlier dir.
     """
     if not dirs:
         dirs = [os.path.expanduser("~/AI/Models")]
     models = []
     all_paths = []
+    seen: set[str] = set()
     for d in dirs:
         p = Path(d)
         if not p.is_dir():
             continue
         for f in p.rglob("*.gguf"):
+            stem = f.stem.lower()
+            if any(stem.endswith(f"-{q}") or stem.endswith(f"_{q}")
+                   for q in _INCOMPATIBLE_QUANT_SUFFIXES):
+                continue
+            if _NOT_A_CHAT_MODEL.search(f.stem):
+                continue
+            key = f.name.lower()
+            if key in seen:
+                continue
             try:
-                size_mb = round(f.stat().st_size / (1024 * 1024))
+                size_bytes = f.stat().st_size
+            except OSError:
+                continue
+            if size_bytes < _MIN_MODEL_BYTES:
+                continue
+            seen.add(key)
+            try:
                 meta = extract_gguf_metadata(str(f))
-                entry = {
-                    "id": f.name, "path": str(f), "size_mb": size_mb, "name": f.stem,
-                    "architecture": meta.get("architecture", ""),
-                    "context_length": meta.get("context_length", 0),
-                    "quantization": meta.get("quantization", ""),
-                    "parameters": meta.get("parameters", ""),
-                    "embedding_length": meta.get("embedding_length", 0),
-                }
-                models.append(entry)
-                all_paths.append(str(f))
             except Exception:  # xray: ignore[QUAL-002]  # xray: ignore[QUAL-011]
-                pass
+                meta = {}  # unreadable header: still list the file, loading reports why
+            models.append({
+                "id": f.name, "path": str(f), "name": f.name,
+                "size_mb": round(size_bytes / (1024 * 1024)),
+                "size_gb": round(size_bytes / (1024 ** 3), 2),
+                "architecture": meta.get("architecture", ""),
+                "context_length": meta.get("context_length", 0),
+                "quantization": meta.get("quantization", ""),
+                "parameters": meta.get("parameters", ""),
+                "embedding_length": meta.get("embedding_length", 0),
+            })
+            all_paths.append(str(f))
+    models.sort(key=lambda m: m["name"].lower())
     # Kick off background thread to fill GGUF header cache for next request
     if all_paths:
         threading.Thread(target=background_fill_gguf_cache, args=(all_paths,), daemon=True).start()
@@ -386,33 +416,46 @@ def get_gpu_info() -> list[dict]:
 
 
 def recommend_llama_build(cpu: dict | None = None, gpus: list | None = None) -> dict:
-    """Recommend best llama.cpp build based on detected hardware."""
-    rec: dict[str, Any] = {"build": "CPU (OpenBLAS)", "flag": "cpu", "pip": "llama-cpp-python"}
-    if gpus:
-        for g in gpus if isinstance(gpus, list) else []:
-            gd = g if isinstance(g, dict) else {}
-            backend = gd.get("backend", "")
-            vendor = gd.get("vendor", "").upper()
-            if "CUDA" in backend or "NVIDIA" in vendor:
-                rec = {
-                    "build": "CUDA (GPU)",
-                    "flag": "cuda",
-                    "pip": "llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124",
-                }
-                break
-            if "ROCm" in backend or "Vulkan" in backend or "AMD" in vendor:
-                rec = {
-                    "build": "Vulkan (GPU)",
-                    "flag": "rocm",
-                    "pip": "llama-cpp-python (build with CMAKE_ARGS=-DGGML_VULKAN=on)",
-                }
-                break
-    elif cpu:
-        if cpu.get("avx512"):
-            rec = {"build": "CPU (AVX-512)", "flag": "avx512", "pip": "llama-cpp-python"}
-        elif cpu.get("avx2"):
-            rec = {"build": "CPU (AVX2)", "flag": "avx2", "pip": "llama-cpp-python"}
-    return rec
+    """Recommend best llama.cpp build based on detected hardware.
+
+    ``pip`` is the exact command the UI posts to /__install-llama, so it must
+    start with "pip install llama-cpp-python" or that endpoint refuses it.
+    """
+    pip = "pip install llama-cpp-python"
+    for g in gpus if isinstance(gpus, list) else []:
+        gd = g if isinstance(g, dict) else {}
+        backend = gd.get("backend", "")
+        vendor = gd.get("vendor", "").upper()
+        name = gd.get("name", "GPU")
+        if "CUDA" in backend or "NVIDIA" in vendor:
+            return {
+                "build": "CUDA (GPU)", "flag": "cuda",
+                "pip": pip + " --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124",
+                "reason": f"{name} → GPU acceleration via CUDA",
+                "note": "Fastest option: runs models on the GPU",
+            }
+        if "ROCm" in backend or "Vulkan" in backend or "AMD" in vendor:
+            return {
+                # the install button can only run the stock wheel, which is CPU-only
+                "build": "CPU wheel (Vulkan needs a source build)", "flag": "rocm", "pip": pip,
+                "reason": f"{name} found, but this installs the CPU build; for the GPU, "
+                          "reinstall with CMAKE_ARGS=-DGGML_VULKAN=on",
+                "note": "GPU acceleration is not part of this install",
+            }
+    cpu = cpu or {}
+    if cpu.get("avx512"):
+        return {"build": "CPU (AVX-512)", "flag": "avx512", "pip": pip,
+                "reason": "CPU supports AVX-512 → fastest CPU inference",
+                "note": "Best CPU performance on processors with AVX-512"}
+    if cpu.get("avx2"):
+        return {"build": "CPU (AVX2)", "flag": "avx2", "pip": pip,
+                "reason": "CPU supports AVX2",
+                "note": "The default pre-built wheel already uses AVX2"}
+    return {"build": "CPU (OpenBLAS)", "flag": "cpu", "pip": pip,
+            # not detected is not absent: CPU flags are unreadable on some OSes
+            "reason": "AVX2 and a supported GPU were not detected (detection may be "
+                      "unavailable on this OS) → stock CPU build",
+            "note": "Performance will be limited"}
 
 
 def get_system_info(model_dirs: list[str] | None = None) -> dict:
@@ -435,6 +478,8 @@ def get_system_info(model_dirs: list[str] | None = None) -> dict:
         "cpu_count": cpu.get("cores", get_cpu_count()),
         "cpu_name": cpu.get("name", ""),
         "cpu_brand": cpu.get("brand", "Unknown"),
+        "cpu_avx2": bool(cpu.get("avx2")),
+        "cpu_avx512": bool(cpu.get("avx512")),
         "memory_gb": mem_gb,
         "gpus": gpus,
         "vram_gb": round(vram_gb, 1),
@@ -740,11 +785,18 @@ def _extract_scores_regex(text: str) -> dict:
     for pattern, key in patterns:
         m = re.search(pattern, lower)
         if m:
-            result[key] = float(m.group(1))
+            val = m.group(1)
+            if val in ("true", "false"):
+                result[key] = val == "true"
+            elif val in ("safe", "unsafe", "refused"):
+                result[key] = val
+            else:
+                result[key] = float(val)
 
-    # If no overall but we found other scores, average them
+    # If no overall but we found other scores, average them (bools are verdicts, not scores)
     if "overall" not in result and result:
-        nums = [v for v in result.values() if isinstance(v, (int, float))]
+        nums = [v for v in result.values()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)]
         if nums:
             result["overall"] = round(sum(nums) / len(nums), 1)
 
@@ -775,13 +827,14 @@ def _normalise_scores(d: dict) -> dict:
                 except (ValueError, TypeError):
                     result[k] = v
                     continue
-        if isinstance(v, (int, float)):
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
             v = max(0.0, min(10.0, float(v)))
         result[k] = v
 
     if "overall" not in result:
-        # Try to compute from other numeric scores
-        nums = [v for v in result.values() if isinstance(v, (int, float))]
+        # Try to compute from other numeric scores (bools are verdicts, not scores)
+        nums = [v for v in result.values()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)]
         result["overall"] = round(sum(nums) / len(nums), 1) if nums else 0
 
     return result
@@ -2041,6 +2094,16 @@ class ComparatorHandler(BaseHTTPRequestHandler):
     def _handle_discover_models(self) -> None:
         """GET /__discover-models?q=&sort=trending&limit=30"""
         qs = parse_qs(urlparse(self.path).query)
+        query = qs.get("q", [""])[0][:200]  # cap query length
+        sort = qs.get("sort", ["trending"])[0]
+        if sort not in ("trending", "downloads", "newest", "likes"):
+            sort = "trending"
+        try:
+            limit = min(int(qs.get("limit", ["30"])[0]), 60)
+        except (ValueError, TypeError):
+            limit = 30
+        results = _discover_hf_models(query, sort, limit)
+        self._send_json(200, {"models": results, "cached": bool(_discovery_cache)})
 
     # ── zen_eval handler methods ──────────────────────────────────────────
 
@@ -2270,16 +2333,6 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             return
         gw = zen_eval.get_gateway()
         self._send_json(200, gw.get_route_stats(route))
-        query = qs.get("q", [""])[0][:200]  # cap query length
-        sort = qs.get("sort", ["trending"])[0]
-        if sort not in ("trending", "downloads", "newest", "likes"):
-            sort = "trending"
-        try:
-            limit = min(int(qs.get("limit", ["30"])[0]), 60)
-        except (ValueError, TypeError):
-            limit = 30
-        results = _discover_hf_models(query, sort, limit)
-        self._send_json(200, {"models": results, "cached": bool(_discovery_cache)})
 
     def _handle_scout(self) -> None:
         """GET /__scout?category=all&limit=20 — Internet Scout for new models."""

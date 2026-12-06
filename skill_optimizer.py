@@ -21,7 +21,7 @@ import time
 import uuid
 import zipfile
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Callable, Optional
 
 
@@ -104,8 +104,16 @@ def _is_allowed_file(name: str) -> bool:
 
 
 def _is_safe_path(name: str) -> bool:
-    """Reject path traversal attempts."""
-    return ".." not in name and not os.path.isabs(name)
+    """Reject path traversal attempts. Since Python 3.13, Windows isabs() is False
+    for "/etc/passwd", yet os.path.join(base, "/etc/passwd") jumps to the drive
+    root, so a drive or root on either path flavour is refused."""
+    win = PureWindowsPath(name)
+    return (
+        ".." not in name
+        and not os.path.isabs(name)
+        and not (win.drive or win.root)
+        and not PurePosixPath(name).is_absolute()
+    )
 
 
 def parse_skill_frontmatter(content: str) -> dict:
