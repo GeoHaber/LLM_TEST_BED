@@ -7,8 +7,10 @@ configured model folders (judge included).
 """
 
 import json
+import sys
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -209,3 +211,76 @@ def test_a_model_past_the_timeout_is_reported_and_a_late_finisher_is_kept(monkey
     assert out[0]["response"] == "ok"
     assert out[1]["error"] == "timeout"
     assert sorted(seen) == [0, 1]
+
+
+# ── Speculative decoding: llama-cpp-python offers prompt-lookup decoding only ──
+
+
+def test_prompt_lookup_reaches_the_loader_and_is_reported(monkeypatch, env):
+    seen = {}
+
+    def fake_load(path, n_ctx=4096, *a, speculative=False, **kw):
+        seen[path] = speculative
+        llm = FakeLLM(str(path))
+        llm.draft_model = object() if speculative else None
+        return llm
+
+    monkeypatch.setattr(cb, "_get_or_load_model", fake_load)
+    on = _mixed(
+        env, {"prompt": "hi", "local_models": [env["good"]], "speculative": "prompt_lookup"}
+    )
+    assert seen[env["good"]] is True
+    assert on["responses"][0]["speculative"] == "prompt_lookup"
+    off = _mixed(env, {"prompt": "hi", "local_models": [env["good"]]})
+    assert seen[env["good"]] is False
+    assert off["responses"][0]["speculative"] is None
+
+
+def test_the_loader_builds_a_prompt_lookup_decoder(monkeypatch, tmp_path):
+    built = []
+
+    class Llama:
+        def __init__(self, **kw):
+            built.append(kw)
+
+    class LlamaPromptLookupDecoding:
+        def __init__(self, num_pred_tokens=10, max_ngram_size=2):
+            self.num_pred_tokens = num_pred_tokens
+
+    spec = types.SimpleNamespace(LlamaPromptLookupDecoding=LlamaPromptLookupDecoding)
+    fake = types.SimpleNamespace(Llama=Llama, llama_speculative=spec)
+    monkeypatch.setitem(sys.modules, "llama_cpp", fake)
+    monkeypatch.setitem(sys.modules, "llama_cpp.llama_speculative", spec)
+    path = tmp_path / "m-Q4_K_M.gguf"
+    path.write_bytes(b"x")
+    cb._get_or_load_model(str(path), 512, speculative=True)
+    cb._get_or_load_model(str(path), 512)
+    assert isinstance(built[0]["draft_model"], LlamaPromptLookupDecoding)
+    # llama.cpp 0.3.34 sizes its logits buffer from the logits_all *argument*;
+    # without it a draft model overflows the buffer past n_batch tokens.
+    assert built[0]["logits_all"] is True
+    assert "draft_model" not in built[1]  # a separate cache entry, loaded without it
+
+
+def test_the_ui_offers_what_the_backend_can_do():
+    from pathlib import Path
+
+    root = Path(cb.__file__).parent
+    js = (root / "app.js").read_text(encoding="utf-8")
+    html = (root / "model_comparator.html").read_text(encoding="utf-8")
+    assert "speculative: document.getElementById('speculativeMode')" in js
+    assert "draftModel" not in js + html  # no list of GGUF "draft models" it could never load
+    assert 'value="prompt_lookup"' in html
+
+
+def test_a_failed_speculative_run_says_so(monkeypatch, env):
+    def fake_load(path, n_ctx=4096, *a, speculative=False, **kw):
+        raise RuntimeError("llama_decode returned -1")
+
+    monkeypatch.setattr(cb, "_get_or_load_model", fake_load)
+    payload = {"prompt": "hi", "local_models": [env["good"]], "speculative": "prompt_lookup"}
+    r = _mixed(env, payload)["responses"][0]
+    assert r["speculative"] == "prompt_lookup"
+    assert "speculative decoding" in r["response"].lower()
+    assert "hybrid" in r["response"].lower()
+    assert r["error"] == "llama_decode returned -1"

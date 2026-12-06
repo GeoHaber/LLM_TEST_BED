@@ -354,8 +354,9 @@ body { font-family: 'Inter', sans-serif; }
           <textarea id="referenceAnswer" rows="2"
             class="w-full bg-surface border border-slate-700 rounded-md px-3 py-1.5 text-[11px] resize-y focus:border-primary outline-none placeholder:text-slate-600 font-mono"
             placeholder="Optional: paste a gold-standard answer here. The judge will compare model responses against this reference."></textarea>
-          <select id="draftModel" class="bg-surface border border-slate-700 rounded text-[10px] px-1.5 py-0.5 outline-none text-slate-400" title="E5: Draft model for speculative decoding (optional)">
-            <option value="">No draft model (standard inference)</option>
+          <select id="speculativeMode" class="bg-surface border border-slate-700 rounded text-[10px] px-1.5 py-0.5 outline-none text-slate-400" title="Prompt-lookup speculative decoding drafts tokens from your prompt, so it can only help answers that repeat the prompt (code edits, rewrites). The speedup on this app has not been measured. It keeps logits for every context position: about 4 GB extra RAM per model at n_ctx 4096 with a 256k vocabulary. It fails on hybrid/recurrent models (e.g. Qwen3.5).">
+            <option value="">Standard inference</option>
+            <option value="prompt_lookup">Prompt-lookup speculative decoding</option>
           </select>
         </div>
       </details>

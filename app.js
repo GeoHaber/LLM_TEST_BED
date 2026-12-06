@@ -203,7 +203,6 @@ async function checkSystemStatus() {
 
     populateModelLibrary();
     populateJudgeOptions();
-    _populateDraftModelDropdown();  // E5
   } catch(e) {
     scannedModels = [];
     const strip = document.getElementById('hwInfoStrip');
@@ -770,8 +769,8 @@ async function runComparison() {
       category: 'comparison',
       // E4: Reference-guided judging
       reference_answer: document.getElementById('referenceAnswer')?.value?.trim() || '',
-      // E5: Speculative decoding
-      draft_model: document.getElementById('draftModel')?.value || '',
+      // E5: Speculative decoding (prompt lookup: the only kind llama-cpp-python offers)
+      speculative: document.getElementById('speculativeMode')?.value || '',
     };
     if (onlineSel.length) {
       const k = getStoredKeys();
@@ -2937,23 +2936,6 @@ function _applySystemPreset(key) {
   if (!key || !_SYSTEM_PRESETS[key]) return;
   document.getElementById('systemPrompt').value = _SYSTEM_PRESETS[key];
   toast(`System preset applied: ${key}`, 'info');
-}
-
-// ─── Populate Draft Model Dropdown (E5) ─────────────────────
-function _populateDraftModelDropdown() {
-  const sel = document.getElementById('draftModel');
-  if (!sel || !scannedModels.length) return;
-  // Keep the "no draft" option, add small models as candidates
-  const opts = ['<option value="">No draft model (standard inference)</option>'];
-  scannedModels
-    .filter(m => m.size_gb && m.size_gb < 2.0)
-    .sort((a, b) => (a.size_gb || 0) - (b.size_gb || 0))
-    .forEach(m => {
-      const label = m.name.replace('.gguf', '').replace(/_/g, ' ');
-      const size = m.size_gb ? ` (${m.size_gb.toFixed(1)} GB)` : '';
-      opts.push(`<option value="${escHtml(m.path)}">${escHtml(label)}${size}</option>`);
-    });
-  sel.innerHTML = opts.join('');  // xray: ignore[JS-SEC-001]
 }
 
 // ─── Advanced Params ──────────────────────────────────────────

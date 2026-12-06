@@ -288,20 +288,21 @@ def _compute_parallel_plan(
 def _get_or_load_model(
     path: str,
     n_ctx: int = 4096,
-    draft_model: str = "",
     n_threads_override: int | None = None,
     n_batch_override: int | None = None,
+    speculative: bool = False,
 ):
     """Return a cached Llama model or load a new one. Thread-safe LRU cache.
 
-    If *draft_model* is set, enables speculative decoding (E5).
+    *speculative* turns on prompt-lookup decoding: llama-cpp-python's only
+    speculative decoder. It drafts tokens from the prompt and needs no model file.
     """
     import llama_cpp  # pyright: ignore[reportMissingImports] -- optional native build, absent in CI
 
     thread_key = n_threads_override if n_threads_override is not None else "auto"
     batch_key = n_batch_override if n_batch_override is not None else "auto"
     cache_key = f"{path}::ctx{n_ctx}::thr={thread_key}::batch={batch_key}" + (
-        f"::draft={draft_model}" if draft_model else ""
+        "::spec=lookup" if speculative else ""
     )
 
     def _loader():
@@ -327,18 +328,15 @@ def _get_or_load_model(
             use_mlock=False,
             verbose=False,
         )
-        # Speculative decoding — llama_cpp ≥0.2.56 supports draft_model
-        if draft_model and os.path.isfile(draft_model):
-            try:
-                kwargs["draft_model"] = llama_cpp.LlamaDraftModel(
-                    model_path=draft_model,
-                    num_pred_tokens=8,
-                )
-                print(
-                    f"[spec] Using draft model: {os.path.basename(draft_model)}"
-                )  # xray: ignore[PY-004]
-            except Exception as e:
-                print(f"[spec] Draft model failed, falling back: {e}")  # xray: ignore[PY-004]
+        if speculative:
+            from llama_cpp.llama_speculative import (  # pyright: ignore[reportMissingImports]
+                LlamaPromptLookupDecoding,
+            )
+
+            kwargs["draft_model"] = LlamaPromptLookupDecoding(num_pred_tokens=10)
+            # Required: the logits buffer is sized from this argument, and without it
+            # a draft overflows the buffer past n_batch tokens. Costs n_ctx x vocab x 4 bytes.
+            kwargs["logits_all"] = True
         # llama.cpp context construction can be unstable when many models
         # are initialized concurrently in one process on some platforms.
         with _llama_load_lock:
@@ -1213,6 +1211,7 @@ def _compare_params(data: dict) -> dict:
             MAX_INFERENCE_TIMEOUT,
         ),
         "performance_profile": _normalize_perf_profile(data.get("performance_profile", "balanced")),
+        "speculative": data.get("speculative") == "prompt_lookup",
     }
 
 
@@ -1266,7 +1265,10 @@ def _infer_one(
             model_n_ctx,
             n_threads_override=threads_per_model,
             n_batch_override=_choose_n_batch(model_size_mb, perf_profile),
+            speculative=params.get("speculative", False),
         )
+        # what was loaded, not what was asked for
+        speculative = "prompt_lookup" if getattr(llm, "draft_model", None) is not None else None
         # speed and RAM figures cover generation only; loading is reported apart
         t0 = time.time()
         load_ms = (t0 - t_load) * 1000
@@ -1287,12 +1289,19 @@ def _infer_one(
     except Exception as exc:
         elapsed_ms = (time.time() - t0) * 1000
         print(f"[compare] ERROR {name}: {exc}", flush=True)  # xray: ignore[PY-004]
+        response = f"ERROR loading/running model: {exc}"
+        if params.get("speculative"):
+            response += (
+                " (speculative decoding was on: prompt lookup does not work on hybrid/"
+                "recurrent models and needs RAM for n_ctx x vocab logits; turn it off and retry)"
+            )
         return _model_result(
             path,
-            response=f"ERROR loading/running model: {exc}",
+            response=response,
             error=str(exc),
             time_ms=elapsed_ms,
             load_time_ms=round(load_ms, 1),
+            speculative="prompt_lookup" if params.get("speculative") else None,
             model_size_mb=model_size_mb,
         )
     tps = tokens / (elapsed_ms / 1000) if elapsed_ms > 0 else 0
@@ -1309,6 +1318,7 @@ def _infer_one(
         response=text,
         time_ms=elapsed_ms,
         load_time_ms=round(load_ms, 1),
+        speculative=speculative,
         tokens=tokens,
         tokens_per_sec=round(tps, 1),
         ttft_ms=round(elapsed_ms / max(tokens, 1), 1),  # no TTFT with stream=False: a proxy
