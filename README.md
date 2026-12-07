@@ -4,7 +4,7 @@
 [![GitHub Forks](https://img.shields.io/github/forks/GeoHaberC/Zen_LLM_Compare?style=social)](https://github.com/GeoHaberC/Zen_LLM_Compare/network/members)
 [![GitHub Issues](https://img.shields.io/github/issues/GeoHaberC/Zen_LLM_Compare)](https://github.com/GeoHaberC/Zen_LLM_Compare/issues)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![Python](https://img.shields.io/badge/python-3.14%2B-blue)](https://www.python.org/)
 
 > **Run the same prompt through multiple local LLMs simultaneously — speed, quality, and RAM, ranked side-by-side.**
 
@@ -240,6 +240,11 @@ All templates output a unified JSON schema: `overall · accuracy · reasoning ·
 |---|---|
 | `model_comparator.html` | Complete single-file SPA — UI, CSS, JS |
 | `comparator_backend.py` | Python HTTP API — hardware scan, inference, judge, discovery, downloads |
+| `zen_eval.py` | Eval Studio — prompt versioning, calibration, multi-turn & gateway logging (`zen_core_libs.eval.judge`) |
+| `skill_optimizer.py` | Skill Lab — 3-persona local GGUF loop (`Executor`/`Analyst`/`Mutator`) exporting `sft.jsonl`/`dpo.jsonl` |
+| `skill_trainer.py` | Skill Lab → Unsloth/PEFT LoRA/DPO → GGUF trainer + `zen_core_libs.resource.governor` (`:8800`) integration |
+| `adk_optimizer.py` | Google ADK (`google-adk`, `google-genai`) SkillOptimizer adapter |
+| `dist/LLM_TestBed.exe` | Stripped standalone Windows binary built via PyInstaller |
 | `_patch_catalog.py` | Utility: update MODEL_CATALOG in HTML |
 | `requirements.txt` | Python dependencies |
 | `Run_me.bat` | One-click Windows launcher |
@@ -284,18 +289,15 @@ Open `tests/test_comparator.html` in a browser for the JS / DOM suite, including
 
 ---
 
-## Code Quality — X-Ray Scan (March 2026)
+## Code Quality — X-Ray v4 Review
 
 | Metric | Value |
 |--------|-------|
-| Files scanned | 12 |
-| Rules checked | 42 |
-| HIGH severity | 15 (SEC-001: innerHTML XSS in HTML files, PY-005: json.load in tests) |
-| MEDIUM severity | 44 |
-| Note | SEC-001 findings are in the local-only HTML UI (no server-side rendering) |
-| Status | Acceptable for local-only tool |
+| Scope | Whole repository (`xray4 review .`) |
+| Python gates | Syntax, undefined names, cycles, test boundary, docstrings all **pass** |
+| Remaining gates | 10 `innerHTML` findings (`SEC-001`) + `/api/dashboard/${userId}` string in `app.js` |
 
-Run locally: `python -m xray . --dry-run`
+Run locally: `xray4 review .` (and `.venv/Scripts/python.exe -m pytest tests -q`)
 
 ## 📄 License
 

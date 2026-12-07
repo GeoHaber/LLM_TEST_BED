@@ -1,4 +1,7 @@
-# ZEN_Forge: The Ultimate Distillation Engine — User Manual
+> **[Archived Legacy Manual — ZEN_Forge Distillation Engine]**
+> This document describes the legacy **ZEN_Forge** distillation prototype. For the active **Zen LLM Compare / LLM_TestBed** documentation (comparator backend on `:8123`, Eval Studio, Skill Lab, and Unsloth DPO/SFT export), see [`../HOW_TO_USE.md`](../HOW_TO_USE.md) and [`../README.md`](../README.md).
+
+# ZEN_Forge: The Ultimate Distillation Engine — Legacy User Manual
 
 Welcome to the command center of **ZEN_Forge**. This program is designed to take the massive intelligence of "Teacher" models (like your 31B Gemma) and compress it into ultra-fast "Baby" models (like the 0.5B or 1.1B architectures) using high-performance AMD CPU and NVIDIA GPU optimizations.
 

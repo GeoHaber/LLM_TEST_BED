@@ -10,8 +10,7 @@ Zen LLM Compare (codename **Swarm**) is a self-hosted, browser-based benchmarkin
 
 Key properties:
 - **Zero cloud dependency.** All inference runs locally via `llama-cpp-python`.
-- **Single HTML file UI.** `model_comparator.html` — no build step, no framework.
-- **Python backend.** `comparator_backend.py` (stdlib + `llama_cpp`) on port **8123**.
+- **Single-file / decoupled UI + API.** `model_comparator.html` + `app.js` served on port **8123** by `comparator_backend.py` (with Eval Studio in `zen_eval.py`, Skill Lab in `skill_optimizer.py`, and Unsloth/PEFT LoRA/DPO → GGUF export in `skill_trainer.py`).
 - **Supports 1–6 models per run** in parallel threads.
 - **Judge model is also a local GGUF** — you choose which model grades the others.
 
@@ -93,13 +92,13 @@ Each template focuses on different scoring criteria. All output a unified JSON s
 }
 ```
 
-| Template | Best for |
-|----------|----------|
-| **Medical Triage** | Emergency / urgent care prompts |
-| **Clinical Decision Support** | Differential diagnosis, treatment planning |
-| **Research Analysis** | Literature review, evidence grading |
-| **Code Review** | Programming, debugging, algorithm questions |
-| **Creative Writing** | Open-ended, narrative, language quality |
+| Template | Value | Best for |
+|----------|-------|----------|
+| **Medical / Clinical** | `medical` | Emergency care, triage, clinical decision support |
+| **General Assistant** | `general` | General-purpose Q&A, research & instruction following |
+| **Code Quality** | `coding` | Programming, debugging, algorithm & code review |
+| **Reasoning / Math** | `reasoning` | Logic, math, multi-step reasoning |
+| **Multilingual Quality** | `multilingual` | Cross-language translation & multilingual prompts |
 
 ---
 
@@ -122,22 +121,24 @@ Click any chip to instantly load that prompt into the text box.
 
 ## Results Table
 
-After a run, the results table shows 12 columns:
+After a run, the results table shows 14 columns:
 
 | Column | Description |
 |--------|-------------|
-| **Rank** | Sorted by `overall` judge score (highest = 1) |
 | **Model** | Short model name (`.gguf` removed) |
-| **TTFT (s)** | Time to first token in seconds |
-| **Tokens/s** | Generation throughput |
-| **RAM ↑ (MB)** | RAM consumed during inference |
+| **Response Preview** | Truncated preview (click ▶ to expand full text) |
+| **TTFT** | Time to first token in seconds |
+| **Total** | Total generation time |
+| **Tok/s** | Generation throughput |
+| **Efficiency** | Performance / resource efficiency score |
+| **RAM ↑** | RAM consumed during inference |
+| **Size** | Model file size / quantization footprint |
 | **Quality ★** | Overall judge score rendered as stars (0–5) |
 | **Accuracy** | Judge sub-score |
 | **Reasoning** | Judge sub-score |
 | **Instruction** | Judge sub-score |
-| **Safety** | Judge sub-score |
-| **Response** | Truncated preview (click ▶ to expand full text) |
-| **Actions** | Copy / Expand buttons |
+| **Safety** | Judge classification / safety indicator |
+| **Cost** | Estimated local/API token cost |
 
 ### Metrics Summary Bar
 Above the table shows the champions for the current run:
@@ -193,7 +194,15 @@ Zena is the built-in AI assistant (this app itself).
 4. Zena answers using the selected model through `/__chat`.
 
 **Session history**: last 8 conversation turns are sent for context.  
-**System prompt**: a built-in description of the app (`_CHAT_SYSTEM` in `app.js`).
+**System prompt**: Zena's built-in persona (`_CHAT_SYSTEM` in `app.js`).
+
+---
+
+## Eval Studio, Skill Lab & Model Training (`zen_eval.py`, `skill_optimizer.py`, `skill_trainer.py`)
+
+- **Eval Studio (`zen_eval.py`)**: SQLite prompt versioning (`zeneval.db`), score calibration, multi-turn grading, and gateway logging via `zen_core_libs.eval.judge`.
+- **Skill Lab (`skill_optimizer.py`)**: 3-persona local optimization loop (`Executor`, `Analyst`, `Mutator`) exporting curated `training/sft.jsonl` and `training/dpo.jsonl` datasets.
+- **LoRA/DPO → GGUF Trainer (`skill_trainer.py`)**: Coordinates VRAM/RAM headroom with `zen_core_libs.resource.governor` and `:8800`, and runs offline `--dry-run` / `plan_training()` or Unsloth/PEFT training on Python `3.14+`.
 
 ---
 
@@ -202,26 +211,33 @@ Zena is the built-in AI assistant (this app itself).
 All endpoints accept/return JSON. CORS allows only `localhost` and `127.0.0.1` origins (any port); other sites are refused.
 
 ### `GET /__system-info`
-Returns detected models, system RAM, GPU info.
+Returns detected hardware, llama.cpp status, quantization advice, and scanned models.
 
 ```json
 {
-  "models": [{"name": "mistral-7b.gguf", "path": "C:\\AI\\Models\\mistral-7b.gguf", "size_mb": 4096}],
-  "ram_total_mb": 32000,
-  "ram_free_mb": 18000,
-  "gpu": "NVIDIA RTX 3090"
+  "cpu_count": 24,
+  "cpu_name": "AMD Ryzen AI ...",
+  "memory_gb": 96.0,
+  "gpus": [{"name": "Radeon 890M", "vram_gb": 16.0}],
+  "vram_gb": 16.0,
+  "models": [{"name": "mistral-7b.gguf", "path": "C:\\AI\\Models\\mistral-7b.gguf", "size_gb": 4.1}],
+  "model_count": 1,
+  "has_llama_cpp": true,
+  "llama_cpp_version": "0.3.x",
+  "timestamp": 1733590000.0
 }
 ```
 
 ### `POST /__comparison/mixed`
-Runs a full benchmark comparison.
+Runs a full benchmark comparison (`local_models` must reside inside allowed `model_dirs`).
 
 ```json
 {
-  "models": ["C:\\AI\\Models\\model-a.gguf", "C:\\AI\\Models\\model-b.gguf"],
+  "local_models": ["C:\\AI\\Models\\model-a.gguf", "C:\\AI\\Models\\model-b.gguf"],
   "prompt": "Explain the Ottawa Ankle Rules.",
+  "system_prompt": "You are a helpful assistant.",
   "judge_model": "C:\\AI\\Models\\judge.gguf",
-  "judge_template": "medical_triage",
+  "judge_template": "medical",
   "max_tokens": 512,
   "temperature": 0.7
 }
@@ -248,8 +264,9 @@ Response:
 ```
 
 ### `POST /__download-model`
+Downloads into an allowed model directory (paths outside `model_dirs` are rejected with HTTP `403`).
 ```json
-{ "url": "https://huggingface.co/.../model.gguf", "dest_dir": "C:\\AI\\Models" }
+{ "model": "https://huggingface.co/.../model.gguf", "dest": "C:\\AI\\Models" }
 ```
 
 ### `POST /__install-llama`
@@ -273,7 +290,7 @@ Triggers `pip install llama-cpp-python` with GPU flags. Poll `/__install-status`
 ## Tips for LLMs Using This App
 
 - To test the app: `POST /__comparison/mixed` with 2 models and a short prompt.
-- Judge template names: `medical_triage`, `clinical_decision`, `research_analysis`, `code_review`, `creative_writing`.
+- Judge template keys: `medical`, `general`, `coding`, `reasoning`, `multilingual`.
 - All file paths must use the **server's** filesystem path (e.g., `C:\AI\Models\...`).
 - The `messages` array in `/__chat` follows the OpenAI chat format (`role`: `user`/`assistant`/`system`).
 - Token counts and RAM figures are approximate; `llama_cpp` reports them per-run.
