@@ -4,15 +4,15 @@ title Zen LLM Compare
 
 :: Global llama.cpp defaults (shared across repos)
 if "%ZENAI_LLAMA_SERVER%"=="" set "ZENAI_LLAMA_SERVER=C:\Ai\_bin\llama-server.exe"
-if "%SWARM_MODELS_DIR%"=="" set "SWARM_MODELS_DIR=C:\Ai\Models"
+if "%MODELS_ROOT%"=="" set "MODELS_ROOT=C:\Ai\Models"
 if "%PATH:C:\Ai\_bin;=%"=="%PATH%" set "PATH=C:\Ai\_bin;%PATH%"
 
 set "ROOT=%~dp0"
 :: One interpreter: this project's Python 3.14 venv. No fallback to whatever
-:: other Python is installed - that one may lack zen_core_libs or gguf.
+:: other Python is installed - that one may lack zen_core_libs.
 set "PYEXE=%ROOT%.venv\Scripts\python.exe"
 if not exist "%PYEXE%" goto setup_needed
-"%PYEXE%" -c "import zen_core_libs, gguf" >nul 2>&1
+"%PYEXE%" -c "import zen_core_libs" >nul 2>&1
 if errorlevel 1 goto setup_needed
 goto python_ready
 

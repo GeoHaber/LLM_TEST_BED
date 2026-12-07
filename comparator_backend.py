@@ -29,10 +29,10 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from socketserver import ThreadingMixIn
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse, urlsplit
 
 import psutil
 
@@ -604,61 +604,92 @@ scan_models = scan_gguf_models
 
 
 # ─ SQLite persistent results & ELO database ──────────────────────────────────
-_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "zen_results.db")
+_DB_PATH = os.environ.get(
+    "ZEN_RESULTS_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "zen_results.db")
+)
 _db_lock = threading.Lock()
+
+
+def _db_connect() -> sqlite3.Connection:
+    """Open SQLite connection to *_DB_PATH* with WAL mode enabled."""
+    con = sqlite3.connect(_DB_PATH)
+    con.execute("PRAGMA journal_mode=WAL;")
+    return con
 
 
 def _db_init():
     """Create results + ELO tables if they don't exist."""
     with _db_lock:
-        con = sqlite3.connect(_DB_PATH)
-        con.executescript("""
-            CREATE TABLE IF NOT EXISTS results (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                prompt TEXT NOT NULL,
-                judge_model TEXT,
-                timestamp REAL NOT NULL,
-                payload TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS elo (
-                model TEXT PRIMARY KEY,
-                rating REAL NOT NULL DEFAULT 1500,
-                wins INTEGER NOT NULL DEFAULT 0,
-                losses INTEGER NOT NULL DEFAULT 0,
-                draws INTEGER NOT NULL DEFAULT 0,
-                matches INTEGER NOT NULL DEFAULT 0,
-                last_updated REAL
-            );
-            CREATE INDEX IF NOT EXISTS idx_results_ts ON results(timestamp);
-        """)
-        con.close()
+        if os.path.exists(_DB_PATH):
+            try:
+                ro = sqlite3.connect(f"file:{_DB_PATH}?mode=ro", uri=True)
+                try:
+                    tables = {
+                        r[0]
+                        for r in ro.execute(
+                            "SELECT name FROM sqlite_master WHERE type='table'"
+                        ).fetchall()
+                    }
+                finally:
+                    ro.close()
+                if {"results", "elo"}.issubset(tables):
+                    return
+            except sqlite3.Error:
+                pass
+        con = _db_connect()
+        try:
+            con.executescript("""
+                CREATE TABLE IF NOT EXISTS results (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    prompt TEXT NOT NULL,
+                    judge_model TEXT,
+                    timestamp REAL NOT NULL,
+                    payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS elo (
+                    model TEXT PRIMARY KEY,
+                    rating REAL NOT NULL DEFAULT 1500,
+                    wins INTEGER NOT NULL DEFAULT 0,
+                    losses INTEGER NOT NULL DEFAULT 0,
+                    draws INTEGER NOT NULL DEFAULT 0,
+                    matches INTEGER NOT NULL DEFAULT 0,
+                    last_updated REAL
+                );
+                CREATE INDEX IF NOT EXISTS idx_results_ts ON results(timestamp);
+            """)
+        finally:
+            con.close()
 
 
 def db_save_result(prompt: str, judge_model: str | None, responses: list[dict], ts: float) -> int:
     """Persist a comparison result. Returns row id."""
     payload = json.dumps({"responses": responses}, default=str)
     with _db_lock:
-        con = sqlite3.connect(_DB_PATH)
-        cur = con.execute(
-            "INSERT INTO results (prompt, judge_model, timestamp, payload) VALUES (?,?,?,?)",
-            (prompt, judge_model or "", ts, payload),
-        )
-        rid = cur.lastrowid
-        con.commit()
-        con.close()
+        con = _db_connect()
+        try:
+            cur = con.execute(
+                "INSERT INTO results (prompt, judge_model, timestamp, payload) VALUES (?,?,?,?)",
+                (prompt, judge_model or "", ts, payload),
+            )
+            rid = cur.lastrowid
+            con.commit()
+        finally:
+            con.close()
     return rid or 0
 
 
 def db_get_results(limit: int = 50, offset: int = 0) -> list[dict]:
     """Retrieve recent results."""
     with _db_lock:
-        con = sqlite3.connect(_DB_PATH)
-        con.row_factory = sqlite3.Row
-        rows = con.execute(
-            "SELECT * FROM results ORDER BY timestamp DESC LIMIT ? OFFSET ?",
-            (limit, offset),
-        ).fetchall()
-        con.close()
+        con = _db_connect()
+        try:
+            con.row_factory = sqlite3.Row
+            rows = con.execute(
+                "SELECT * FROM results ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        finally:
+            con.close()
     out = []
     for r in rows:
         entry = dict(r)
@@ -673,10 +704,12 @@ def db_get_results(limit: int = 50, offset: int = 0) -> list[dict]:
 def db_get_elo() -> list[dict]:
     """Return all ELO rankings sorted by rating descending."""
     with _db_lock:
-        con = sqlite3.connect(_DB_PATH)
-        con.row_factory = sqlite3.Row
-        rows = con.execute("SELECT * FROM elo ORDER BY rating DESC").fetchall()
-        con.close()
+        con = _db_connect()
+        try:
+            con.row_factory = sqlite3.Row
+            rows = con.execute("SELECT * FROM elo ORDER BY rating DESC").fetchall()
+        finally:
+            con.close()
     return [dict(r) for r in rows]
 
 
@@ -689,76 +722,81 @@ def db_update_elo(responses: list[dict]):
     K = 32
     now = time.time()
     with _db_lock:
-        con = sqlite3.connect(_DB_PATH)
-        # Ensure all models exist
-        for r in scored:
-            con.execute(
-                "INSERT OR IGNORE INTO elo (model, rating, wins, losses, draws, matches, last_updated) VALUES (?,1500,0,0,0,0,?)",
-                (r["model"], now),
-            )
-        # Pairwise ELO update: each model vs every other
-        ratings = {}
-        for r in scored:
-            row = con.execute("SELECT rating FROM elo WHERE model=?", (r["model"],)).fetchone()
-            ratings[r["model"]] = row[0] if row else 1500.0
+        con = _db_connect()
+        try:
+            # Ensure all models exist
+            for r in scored:
+                con.execute(
+                    "INSERT OR IGNORE INTO elo (model, rating, wins, losses, draws, matches, last_updated) VALUES (?,1500,0,0,0,0,?)",
+                    (r["model"], now),
+                )
+            # Pairwise ELO update: each model vs every other
+            ratings = {}
+            for r in scored:
+                row = con.execute("SELECT rating FROM elo WHERE model=?", (r["model"],)).fetchone()
+                ratings[r["model"]] = row[0] if row else 1500.0
 
-        for i, a in enumerate(scored):
-            for b in scored[i + 1 :]:
-                ra, rb = ratings[a["model"]], ratings[b["model"]]
-                ea = 1 / (1 + 10 ** ((rb - ra) / 400))
-                eb = 1 - ea
-                sa_score = a.get("judge_score", 0)
-                sb_score = b.get("judge_score", 0)
-                if sa_score > sb_score:
-                    sa, sb = 1.0, 0.0
-                    con.execute(
-                        "UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?",
-                        (now, a["model"]),
-                    )
-                    con.execute(
-                        "UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?",
-                        (now, b["model"]),
-                    )
-                elif sb_score > sa_score:
-                    sa, sb = 0.0, 1.0
-                    con.execute(
-                        "UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?",
-                        (now, a["model"]),
-                    )
-                    con.execute(
-                        "UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?",
-                        (now, b["model"]),
-                    )
-                else:
-                    sa, sb = 0.5, 0.5
-                    con.execute(
-                        "UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?",
-                        (now, a["model"]),
-                    )
-                    con.execute(
-                        "UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?",
-                        (now, b["model"]),
-                    )
-                ratings[a["model"]] = ra + K * (sa - ea)
-                ratings[b["model"]] = rb + K * (sb - eb)
+            for i, a in enumerate(scored):
+                for b in scored[i + 1 :]:
+                    ra, rb = ratings[a["model"]], ratings[b["model"]]
+                    ea = 1 / (1 + 10 ** ((rb - ra) / 400))
+                    eb = 1 - ea
+                    sa_score = a.get("judge_score", 0)
+                    sb_score = b.get("judge_score", 0)
+                    if sa_score > sb_score:
+                        sa, sb = 1.0, 0.0
+                        con.execute(
+                            "UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?",
+                            (now, a["model"]),
+                        )
+                        con.execute(
+                            "UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?",
+                            (now, b["model"]),
+                        )
+                    elif sb_score > sa_score:
+                        sa, sb = 0.0, 1.0
+                        con.execute(
+                            "UPDATE elo SET losses=losses+1, matches=matches+1, last_updated=? WHERE model=?",
+                            (now, a["model"]),
+                        )
+                        con.execute(
+                            "UPDATE elo SET wins=wins+1, matches=matches+1, last_updated=? WHERE model=?",
+                            (now, b["model"]),
+                        )
+                    else:
+                        sa, sb = 0.5, 0.5
+                        con.execute(
+                            "UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?",
+                            (now, a["model"]),
+                        )
+                        con.execute(
+                            "UPDATE elo SET draws=draws+1, matches=matches+1, last_updated=? WHERE model=?",
+                            (now, b["model"]),
+                        )
+                    ratings[a["model"]] = ra + K * (sa - ea)
+                    ratings[b["model"]] = rb + K * (sb - eb)
 
-        for model, rating in ratings.items():
-            con.execute("UPDATE elo SET rating=? WHERE model=?", (round(rating, 1), model))
-        con.commit()
-        con.close()
+            for model, rating in ratings.items():
+                con.execute("UPDATE elo SET rating=? WHERE model=?", (round(rating, 1), model))
+            con.commit()
+        finally:
+            con.close()
 
 
 def db_clear_elo():
     """Reset all ELO ratings."""
     with _db_lock:
-        con = sqlite3.connect(_DB_PATH)
-        con.execute("DELETE FROM elo")
-        con.commit()
-        con.close()
+        con = _db_connect()
+        try:
+            con.execute("DELETE FROM elo")
+            con.commit()
+        finally:
+            con.close()
 
 
-# Initialize DB on import
-_db_init()
+# Initialize DB on import (skip for CLI --help probes)
+if not (len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help")):
+    _db_init()
 
 
 # ─ Judge score extraction (robust, multi-fallback) ────────────────────────────
@@ -855,7 +893,7 @@ def _try_json(text: str) -> dict | None:
         obj = json.loads(text)
         if isinstance(obj, dict):
             return obj
-    except (json.JSONDecodeError, ValueError):
+    except json.JSONDecodeError, ValueError:
         pass
     # Try fixing common issues: unquoted keys
     try:
@@ -929,7 +967,7 @@ def _normalise_scores(d: dict) -> dict:
             else:
                 try:
                     v = float(v)
-                except (ValueError, TypeError):
+                except ValueError, TypeError:
                     result[k] = v
                     continue
         if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -1109,12 +1147,54 @@ def _discover_hf_models(query: str = "", sort: str = "trending", limit: int = 30
         return [{"error": str(exc)}]
 
 
-# ─ Download job tracking ─────────────────────────────────────────────────────
+# ─ Download & Install job tracking (bounded + TTL eviction) ─────────────────
+_MAX_JOBS = 200
+_JOB_TTL_SEC = 3600.0
 _download_jobs: dict[str, dict] = {}  # job_id → {state, progress, path, error}
 _download_lock = threading.Lock()
-# ─ Install job tracking ─────────────────────────────────────────────
 _install_jobs: dict[str, dict] = {}  # job_id → {state, log, error, status_text}
 _install_lock = threading.Lock()
+_job_timestamps: dict[tuple[int, str], float] = {}
+
+
+def _evict_jobs(
+    jobs: dict[str, dict], max_jobs: int = _MAX_JOBS, ttl: float = _JOB_TTL_SEC
+) -> None:
+    """Evict TTL-expired finished jobs and cap *jobs* to *max_jobs* (must hold lock)."""
+    now = time.monotonic()
+    store_id = id(jobs)
+    expired = [
+        jid
+        for jid, info in jobs.items()
+        if info.get("state") in ("done", "error")
+        and (now - _job_timestamps.get((store_id, jid), now)) >= ttl
+    ]
+    for jid in expired:
+        jobs.pop(jid, None)
+        _job_timestamps.pop((store_id, jid), None)
+
+    while len(jobs) >= max_jobs:
+        finished = next(
+            (jid for jid, info in jobs.items() if info.get("state") in ("done", "error")),
+            None,
+        )
+        victim = finished if finished is not None else next(iter(jobs))
+        jobs.pop(victim, None)
+        _job_timestamps.pop((store_id, victim), None)
+
+
+def _record_job(jobs: dict[str, dict], job_id: str, payload: dict) -> None:
+    """Insert a job entry after evicting stale/excess jobs (must hold lock)."""
+    _evict_jobs(jobs)
+    jobs[job_id] = payload
+    _job_timestamps[(id(jobs), job_id)] = time.monotonic()
+
+
+def _touch_job(jobs: dict[str, dict], job_id: str, **kw: Any) -> None:
+    """Update a job entry and refresh its timestamp (must hold lock)."""
+    if job_id in jobs:
+        jobs[job_id].update(kw)
+        _job_timestamps[(id(jobs), job_id)] = time.monotonic()
 
 
 # ─ Input limits & defaults ────────────────────────────────────────────────────
@@ -1172,15 +1252,55 @@ def _is_safe_model_path(path: str, model_dirs: list[str]) -> bool:
         return False
     try:
         real = os.path.realpath(path)
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return False
     for d in model_dirs:
         try:
             if real.startswith(os.path.realpath(d) + os.sep):
                 return True
-        except (OSError, ValueError):
+        except OSError, ValueError:
             continue
     return False
+
+
+def _is_safe_download_dest(dest: str, model_dirs: list[str]) -> bool:
+    """Check that *dest* resolves inside *model_dirs* or the default ~/AI/Models folder."""
+    if not isinstance(dest, str) or not dest.strip() or "\x00" in dest:
+        return False
+    try:
+        resolved_dest = Path(dest).resolve()
+    except OSError, ValueError:
+        return False
+    allowed_roots: list[Path] = []
+    for d in model_dirs:
+        if d:
+            try:
+                allowed_roots.append(Path(d).resolve())
+            except OSError, ValueError:
+                continue
+    try:
+        allowed_roots.append((Path.home() / "AI" / "Models").resolve())
+    except OSError, ValueError:
+        pass
+    return any(resolved_dest.is_relative_to(root) for root in allowed_roots)
+
+
+def _sanitize_download_filename(raw_name: str) -> str | None:
+    """Validate a single filename extracted from a download URL or repo name."""
+    if not raw_name or raw_name in (".", ".."):
+        return None
+    if "/" in raw_name or "\\" in raw_name:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in raw_name):
+        return None
+    decoded = unquote(raw_name)
+    if not decoded or decoded in (".", ".."):
+        return None
+    if "/" in decoded or "\\" in decoded:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in decoded):
+        return None
+    return raw_name
 
 
 # ─ Model Comparator Handler ─────────────────────────────────────────────────
@@ -1217,7 +1337,7 @@ def _req_num(key: str, raw: Any, kind: type = int, minimum: float | None = None)
     try:
         value = kind(raw)
         exact = kind is not int or float(raw) == value  # "7" and 7.0 are fine, 3.9 is not
-    except (TypeError, ValueError, OverflowError):
+    except TypeError, ValueError, OverflowError:
         raise bad from None
     if not exact or not math.isfinite(value):
         raise bad
@@ -1461,6 +1581,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             str(Path(d).resolve()): d
             for d in [
                 os.environ.get("ZENAI_MODEL_DIR", ""),
+                os.environ.get("MODELS_ROOT", ""),
                 os.environ.get("SWARM_MODELS_DIR", ""),
                 "C:\\Ai\\Models",
                 "C:\\AI\\Models",
@@ -1479,7 +1600,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self.send_response(204)
             self._cors_headers()
             self.end_headers()
-        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+        except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
             pass
 
     def do_GET(self) -> None:
@@ -1573,7 +1694,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             except FileNotFoundError:  # xray: ignore[QUAL-002]
                 self._send_json(404, {"error": "model_comparator.html not found"})
-            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+            except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
                 pass
         else:
             # Serve static assets (images, icons) from the same directory
@@ -1606,7 +1727,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                     self.wfile.write(body)
                 except FileNotFoundError:  # xray: ignore[QUAL-002]
                     self._send_json(404, {"error": "Static asset not found"})
-                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+                except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
                     pass
             else:
                 self._send_json(404, {"error": "Not found"})
@@ -1746,12 +1867,16 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             return
         job_id = str(uuid.uuid4())[:8]
         with _install_lock:
-            _install_jobs[job_id] = {
-                "state": "starting",
-                "log": "",
-                "error": "",
-                "status_text": "Starting…",
-            }
+            _record_job(
+                _install_jobs,
+                job_id,
+                {
+                    "state": "starting",
+                    "log": "",
+                    "error": "",
+                    "status_text": "Starting…",
+                },
+            )
         t = threading.Thread(target=_run_install, args=(job_id, pip_cmd), daemon=True)
         t.start()
         self._send_json(200, {"ok": True, "job_id": job_id})
@@ -1761,28 +1886,47 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         qs = parse_qs(urlparse(self.path).query)
         job_id = qs.get("job", [""])[0]
         with _download_lock:
-            job = _download_jobs.get(job_id) or {"state": "unknown"}
+            job = dict(_download_jobs.get(job_id) or {"state": "unknown"})
         self._send_json(200, job)
 
     def _handle_download(self, data: dict) -> None:
         """POST /__download-model — fire a background download, return job_id immediately."""
         import uuid
 
-        model = data.get("model", "").strip()
-        dest = data.get("dest", str(Path.home() / "AI" / "Models"))
+        model = str(data.get("model", "")).strip()
+        raw_dest = data.get("dest")
+        default_dest = self.model_dirs[0] if self.model_dirs else str(Path.home() / "AI" / "Models")
+        if raw_dest is None or raw_dest == "":
+            dest = default_dest
+        elif not isinstance(raw_dest, str):
+            self._send_json(400, {"ok": False, "error": "dest must be a directory path string"})
+            return
+        else:
+            dest = raw_dest.strip() or default_dest
 
         if not model:
             self._send_json(400, {"ok": False, "error": "model is required"})
             return
 
+        if not _is_safe_download_dest(dest, self.model_dirs):
+            self._send_json(
+                403,
+                {"ok": False, "error": "Download destination outside allowed model directories"},
+            )
+            return
+
         job_id = str(uuid.uuid4())[:8]
         with _download_lock:
-            _download_jobs[job_id] = {
-                "state": "starting",
-                "progress": 0,
-                "path": "",
-                "error": "",
-            }
+            _record_job(
+                _download_jobs,
+                job_id,
+                {
+                    "state": "starting",
+                    "progress": 0,
+                    "path": "",
+                    "error": "",
+                },
+            )
 
         # Start the real work in a background thread so this request returns instantly
         t = threading.Thread(target=_run_download, args=(job_id, model, dest), daemon=True)
@@ -1848,7 +1992,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             try:
                 self.wfile.write(f"event: {event}\ndata: {json.dumps(payload)}\n\n".encode("utf-8"))
                 self.wfile.flush()
-            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+            except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
                 disconnected = True
                 print(
                     "[SSE] Client disconnected, suppressing further events", flush=True
@@ -2154,7 +2298,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             sort = "trending"
         try:
             limit = min(int(qs.get("limit", ["30"])[0]), 60)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             limit = 30
         results = _discover_hf_models(query, sort, limit)
         self._send_json(200, {"models": results, "cached": bool(_discovery_cache)})
@@ -2434,7 +2578,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
         category = qs.get("category", ["all"])[0][:50]
         try:
             limit = min(int(qs.get("limit", ["20"])[0]), 60)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             limit = 20
         results = _scout_hf_trending(category, limit)
         self._send_json(
@@ -2734,7 +2878,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         line = f"data: {json.dumps(event)}\n\n"
                         self.wfile.write(line.encode("utf-8"))
                         self.wfile.flush()
-                    except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+                    except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
                         _disconnected = True
                         break
 
@@ -2750,7 +2894,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                 if not _disconnected:
                     time.sleep(0.3)  # poll interval
 
-        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+        except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
             pass
 
     def _handle_skill_lab_download(self) -> None:
@@ -2794,7 +2938,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._cors_headers()
             self.end_headers()
             self.wfile.write(body)
-        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+        except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
             pass
 
     def _handle_skill_lab_status(self) -> None:
@@ -2833,7 +2977,7 @@ class ComparatorHandler(BaseHTTPRequestHandler):
             self._cors_headers()
             self.end_headers()
             self.wfile.write(body)
-        except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError):
+        except ConnectionAbortedError, ConnectionResetError, BrokenPipeError, OSError:
             pass  # Client disconnected before response was sent
 
     def log_message(self, format, *args):
@@ -2852,11 +2996,12 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
     def _upd(**kw):
         """Update this download job's status under the lock."""
         with _download_lock:
-            _download_jobs[job_id].update(kw)
+            _touch_job(_download_jobs, job_id, **kw)
 
     _upd(state="downloading", progress=5, message="Starting…")
     try:
-        os.makedirs(dest, exist_ok=True)
+        dest_resolved = Path(dest).resolve()
+        os.makedirs(dest_resolved, exist_ok=True)
         from huggingface_hub import hf_hub_download, snapshot_download
 
         # Determine repo_id and filename
@@ -2873,8 +3018,31 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
             # Direct URL — stream download with progress
             import urllib.request as _ur
 
-            filename = model.rstrip("/").split("/")[-1]
-            out_path = os.path.join(dest, filename)
+            url_path = urlsplit(model).path
+            raw_last = url_path.rsplit("/", 1)[-1]
+            if any(seg in (".", "..") for seg in url_path.split("/")):
+                raw_last = ""
+            filename = (
+                _sanitize_download_filename(PurePosixPath(url_path).name) if raw_last else None
+            )
+            if not filename:
+                _upd(
+                    state="error",
+                    progress=0,
+                    message="Invalid download filename in URL",
+                    error="Invalid filename",
+                )
+                return
+            out_path_obj = (dest_resolved / filename).resolve()
+            if not out_path_obj.is_relative_to(dest_resolved):
+                _upd(
+                    state="error",
+                    progress=0,
+                    message="Download path escapes destination directory",
+                    error="Path traversal blocked",
+                )
+                return
+            out_path = str(out_path_obj)
             _upd(state="downloading", progress=10, message=f"Connecting to {filename}…")
 
             def _reporthook(block_num, block_size, total_size):
@@ -2890,17 +3058,50 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
             parts = model.split("/", 2)
             repo_id = "/".join(parts[:2])
             filename = parts[2]
+            if (
+                not filename
+                or filename.startswith(("/", "\\"))
+                or "\\" in filename
+                or any(ord(c) < 32 or ord(c) == 127 for c in filename)
+                or any(p in ("", ".", "..") for p in PurePosixPath(filename).parts)
+                or not (dest_resolved / filename).resolve().is_relative_to(dest_resolved)
+            ):
+                _upd(
+                    state="error",
+                    progress=0,
+                    message="Invalid model filename",
+                    error="Invalid filename",
+                )
+                return
             _upd(
                 state="downloading",
                 progress=15,
                 message=f"Fetching {filename} from {repo_id}…",
             )
             out_path = hf_hub_download(  # nosec B615
-                repo_id=repo_id, filename=filename, local_dir=dest
+                repo_id=repo_id, filename=filename, local_dir=str(dest_resolved)
             )
 
         elif model.count("/") == 1:
             # "owner/repo" — snapshot (all files in repo)
+            repo_name = _sanitize_download_filename(model.split("/")[-1])
+            if not repo_name:
+                _upd(
+                    state="error",
+                    progress=0,
+                    message="Invalid repository name",
+                    error="Invalid repository",
+                )
+                return
+            snap_dir = (dest_resolved / repo_name).resolve()
+            if not snap_dir.is_relative_to(dest_resolved):
+                _upd(
+                    state="error",
+                    progress=0,
+                    message="Download path escapes destination directory",
+                    error="Path traversal blocked",
+                )
+                return
             _upd(
                 state="downloading",
                 progress=15,
@@ -2908,7 +3109,7 @@ def _run_download(job_id: str, model: str, dest: str) -> None:
             )
             out_path = snapshot_download(  # nosec B615
                 repo_id=model,
-                local_dir=os.path.join(dest, model.split("/")[-1]),
+                local_dir=str(snap_dir),
                 ignore_patterns=["*.bin", "*.pt", "*.safetensors"],  # GGUF repos only
             )
         else:
@@ -2973,7 +3174,7 @@ def _run_install(job_id: str, pip_cmd: str) -> None:
     def _upd(**kw):
         """Update this install job's status under the lock."""
         with _install_lock:
-            _install_jobs[job_id].update(kw)
+            _touch_job(_install_jobs, job_id, **kw)
 
     _upd(state="running", log="", error="", status_text="Starting pip…")
     try:
@@ -3167,7 +3368,7 @@ def _kill_zombies_on_port(port: int) -> int:
                     print(
                         f"[cleanup] Killed zombie PID {conn.pid} on port {port}", flush=True
                     )  # xray: ignore[PY-004]
-                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired):
+                except psutil.NoSuchProcess, psutil.AccessDenied, psutil.TimeoutExpired:
                     pass
     return killed
 
@@ -3239,5 +3440,8 @@ def run_server(port: int = 8123) -> None:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("Usage: comparator_backend.py [PORT]  (default port: 8123)")  # xray: ignore[PY-004]
+        raise SystemExit(0)
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8123
     run_server(port)

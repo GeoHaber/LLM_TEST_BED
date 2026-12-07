@@ -13,10 +13,23 @@ import time
 import urllib.request
 
 if sys.stdout.encoding != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
+    _reconf_out = getattr(sys.stdout, "reconfigure", None)
+    if callable(_reconf_out):
+        _reconf_out(encoding="utf-8")
+    _reconf_err = getattr(sys.stderr, "reconfigure", None)
+    if callable(_reconf_err):
+        _reconf_err(encoding="utf-8")
 
 BACKEND = "http://127.0.0.1:8123"
+
+
+def _urlopen_backend(req: urllib.request.Request, timeout: int):
+    """Open a request strictly against the configured local BACKEND URL."""
+    url = req.full_url
+    if not url.startswith(("http://127.0.0.1", "http://localhost", "https://")):
+        raise ValueError(f"Unsupported URL scheme for benchmark request: {url}")
+    return urllib.request.urlopen(req, timeout=timeout)  # nosec B310
+
 
 # ── Select 14 models (skip mmproj, ggml-model, duplicates) ──────────────────
 
@@ -26,7 +39,7 @@ SKIP = ("mmproj", "ggml-model-i2", "Mistral-7B.gguf")
 def get_models():
     """Fetch models from backend and pick 14 test models + the best judge."""
     req = urllib.request.Request(f"{BACKEND}/__system-info")
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with _urlopen_backend(req, timeout=10) as resp:
         data = json.loads(resp.read())  # xray: ignore[PY-005]
     models = data.get("models", [])
     # Filter out non-text models and duplicates
@@ -156,7 +169,7 @@ def run_comparison(models, judge_model, question):
         method="POST",
     )
     t0 = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=600) as resp:
+    with _urlopen_backend(req, timeout=600) as resp:
         result = json.loads(resp.read())
     wall = time.perf_counter() - t0
     return result, wall

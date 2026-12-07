@@ -16,8 +16,12 @@ from pathlib import Path
 
 # Fix Windows console encoding
 if sys.stdout.encoding != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
+    _reconf_out = getattr(sys.stdout, "reconfigure", None)
+    if callable(_reconf_out):
+        _reconf_out(encoding="utf-8")
+    _reconf_err = getattr(sys.stderr, "reconfigure", None)
+    if callable(_reconf_err):
+        _reconf_err(encoding="utf-8")
 
 # zen_core_libs is a hard dependency (pip-installed)
 from zen_core_libs.llm.inprocess_adapter import InProcessAdapter  # noqa: F401 — used below
@@ -140,6 +144,7 @@ def main():
         print(f"\n  Phase 1: Loading {batch_size} models sequentially...")  # xray: ignore[PY-004]
         load_times = []
         load_ok = True
+        failed_idx = 0
         for i, mp in enumerate(batch_models):
             name = os.path.basename(mp)
             t0 = time.perf_counter()
@@ -154,18 +159,19 @@ def main():
                 print(
                     f"    [{i + 1:2d}/{batch_size}] {name:45s} FAILED: {e}"
                 )  # xray: ignore[PY-004]
+                failed_idx = i
                 load_ok = False
                 break
 
         if not load_ok:
             print(
-                f"\n  >>> BREAKING POINT: Failed to load model {i + 1}/{batch_size}"
+                f"\n  >>> BREAKING POINT: Failed to load model {failed_idx + 1}/{batch_size}"
             )  # xray: ignore[PY-004]
             print(f"  >>> {mem_info()}")  # xray: ignore[PY-004]
             results_log.append(
                 {
                     "batch": batch_size,
-                    "loaded": i,
+                    "loaded": failed_idx,
                     "status": "LOAD_FAIL",
                     "mem": mem_info(),
                 }

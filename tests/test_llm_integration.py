@@ -66,7 +66,9 @@ def _post(path: str, payload: dict, timeout: int = 300) -> dict:
         return json.loads(resp.read())
 
 
-def _start_backend_thread(model_dirs: list[str]) -> threading.Thread:
+def _start_backend_thread(
+    model_dirs: list[str], *, monkeypatch=None
+) -> tuple[threading.Thread, object]:
     """Serve the backend on a free port for this run.
 
     The socket listens once the server is built, so callers can send requests
@@ -78,13 +80,15 @@ def _start_backend_thread(model_dirs: list[str]) -> threading.Thread:
     server = ThreadingHTTPServer(("127.0.0.1", 0), cb.ComparatorHandler)
     BACKEND_PORT = server.server_address[1]
     BACKEND_URL = f"http://127.0.0.1:{BACKEND_PORT}"
-    # Override model_dirs for this test run
-    cb.ComparatorHandler.model_dirs = model_dirs
+    if monkeypatch is not None:
+        monkeypatch.setattr(cb.ComparatorHandler, "model_dirs", model_dirs)
+    else:
+        cb.ComparatorHandler.model_dirs = model_dirs
 
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
     print(f"  → Backend started on {BACKEND_URL}")
-    return t
+    return t, server
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -417,10 +421,11 @@ _TEST_SERVER_STARTED = threading.Event()
 _TEST_MODEL_DIRS: list[str] = []
 
 
-def _ensure_test_server(dirs: list[str]) -> None:
+def _ensure_test_server(dirs: list[str], monkeypatch) -> None:
+    monkeypatch.setattr(cb.ComparatorHandler, "model_dirs", dirs)
     if _TEST_SERVER_STARTED.is_set():
         return
-    _start_backend_thread(dirs)
+    _start_backend_thread(dirs, monkeypatch=monkeypatch)
     _TEST_SERVER_STARTED.set()
 
 
@@ -430,17 +435,17 @@ def test_unit_functions() -> None:
     assert failures == 0, f"{failures} unit test(s) failed — see output above"
 
 
-def test_http_endpoints(model_dirs: list[str]) -> None:  # type: ignore[override]
+def test_http_endpoints(model_dirs: list[str], monkeypatch) -> None:  # type: ignore[override]
     """Pytest: HTTP API integration checks."""
-    _ensure_test_server(model_dirs)
+    _ensure_test_server(model_dirs, monkeypatch)
     failures = _run_endpoint_tests(model_dirs)
     assert failures == 0, f"{failures} HTTP endpoint test(s) failed — see output above"
 
 
-def test_llm_inference(model_dirs: list[str]) -> None:  # type: ignore[override]
+def test_llm_inference(model_dirs: list[str], monkeypatch) -> None:  # type: ignore[override]
     """Pytest: actual GGUF inference. With no models or no llama_cpp it cannot
     infer; it then says so as a warning in pytest's summary, not only in stdout."""
-    _ensure_test_server(model_dirs)
+    _ensure_test_server(model_dirs, monkeypatch)
     failures = _run_inference_tests(model_dirs)
     assert failures == 0, f"{failures} inference test(s) failed — see output above"
     if not _llama_cpp_importable() or not cb.scan_models(model_dirs):

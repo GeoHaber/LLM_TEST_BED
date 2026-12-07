@@ -279,13 +279,14 @@ class TestDownloadEndpoint:
         status, _, body = _post("/__download-model", {"model": "", "dest": "C:\\AI\\Models"})
         assert status == 400
 
-    def test_download_returns_job_id(self):
-        """A valid-looking model string should return a job_id (download itself may fail)."""
+    def test_download_returns_job_id(self, tmp_path, monkeypatch):
+        """A valid-looking model string inside allowed model_dirs should return a job_id."""
+        monkeypatch.setattr(cb.ComparatorHandler, "model_dirs", [str(tmp_path)])
         status, _, body = _post(
             "/__download-model",
             {
                 "model": "bartowski/test-repo/test.gguf",
-                "dest": os.path.join(REPO_ROOT, "test_download_temp"),
+                "dest": str(tmp_path),
             },
         )
         assert status == 200

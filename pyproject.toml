@@ -2,11 +2,10 @@
 name = "zen-llm-compare"
 version = "0.1.0"
 description = "Local LLM model comparator with judge scoring and GPU acceleration"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 dependencies = [
-    "gguf==0.19.0",
     "psutil==7.2.1",
-    "huggingface_hub==0.36.0",
+    "huggingface-hub>=1.0,<2.0",
     "llama-cpp-python>=0.3.16",
     "zen-core-libs",
 ]
@@ -29,10 +28,10 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py314"
 exclude = [
     "__pycache__", ".git", ".venv", "venv", "node_modules",
-    ".ruff_cache", ".pytest_cache", "dist", "build",
+    ".ruff_cache", ".pytest_cache", ".xray", "dist", "build",
 ]
 
 [tool.ruff.lint]

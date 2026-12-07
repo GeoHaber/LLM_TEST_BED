@@ -22,9 +22,10 @@ import zen_eval
 
 
 @pytest.fixture(autouse=True)
-def fresh_db(tmp_path):
+def fresh_db(tmp_path, monkeypatch):
     """Each test gets a fresh SQLite database."""
     db_path = str(tmp_path / "test_zeneval.db")
+    monkeypatch.setattr(zen_eval, "_DB_PATH", db_path)
     zen_eval.init_db(db_path)
     yield db_path
 

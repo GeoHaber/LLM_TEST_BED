@@ -245,7 +245,7 @@ All templates output a unified JSON schema: `overall · accuracy · reasoning ·
 | `Run_me.bat` | One-click Windows launcher |
 | `HOW_TO_USE.md` | Full user guide |
 | `LLM_COMPARE_2026.md` | Landscape analysis / competitive research |
-| `Enhance_plan.md` | Enhancement roadmap with cost/benefit analysis |
+| `docs/Enhance_plan.md` | Enhancement roadmap with cost/benefit analysis |
 | `Rebuild_Prompt.md` | Step-by-step rebuild prompt for LLMs |
 | `tests/test_discovery_install.py` | Discovery / install / hardware / model-card backend tests |
 | `tests/test_zombie_and_process_audit.py` | Process hygiene, daemon threads, connection errors, port binding |

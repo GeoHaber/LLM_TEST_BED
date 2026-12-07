@@ -12,10 +12,12 @@ import pytest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-# The suite never writes the app's own stores (zeneval.db is tracked in git).
-# zen_eval reads ZENEVAL_DB at import, so this must precede the backend import.
+# The suite never writes the app's own stores (zeneval.db and zen_results.db are tracked in git).
+# zen_eval reads ZENEVAL_DB and comparator_backend reads ZEN_RESULTS_DB at import,
+# so both must precede the backend import.
 SUITE_STORE = tempfile.mkdtemp(prefix="llm_testbed_suite_")
 os.environ["ZENEVAL_DB"] = os.path.join(SUITE_STORE, "zeneval.db")
+os.environ["ZEN_RESULTS_DB"] = os.path.join(SUITE_STORE, "zen_results.db")
 
 # The install endpoint runs `pip install …` with this interpreter. Under test it
 # gets a stand-in process, so the real worker code runs but pip never does.

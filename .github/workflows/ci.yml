@@ -34,7 +34,7 @@ jobs:
         run: ruff format --check .
 
       - name: Bandit security
-        run: bandit -r comparator_backend.py -ll -x __pycache__
+        run: bandit -r comparator_backend.py zen_eval.py skill_optimizer.py adk_optimizer.py download_model.py benchmark_14_models.py stress_test_parallel.py -ll
 
       # zen_core_libs is private: the repo secret ZEN_CORE_LIB_TOKEN must hold a
       # read-only token for GeoHaber/ZEN_CORE_LIB.
@@ -46,10 +46,10 @@ jobs:
 
       - name: Install dependencies
         # Test deps only: the suite never loads llama-cpp-python (a native build).
-        run: pip install ../zen_core_libs gguf==0.19.0 psutil==7.2.1 huggingface_hub==0.36.0 pytest==9.0.2 pyright==1.1.410
+        run: pip install ../zen_core_libs psutil==7.2.1 "huggingface-hub>=1.0,<2.0" pytest==9.0.2 pyright==1.1.410
 
       - name: Pyright type check
-        run: pyright comparator_backend.py
+        run: pyright comparator_backend.py zen_eval.py skill_optimizer.py adk_optimizer.py download_model.py benchmark_14_models.py stress_test_parallel.py
 
       - name: Pytest
         run: pytest tests/ -q --tb=short -p no:cacheprovider

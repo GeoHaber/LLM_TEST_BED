@@ -374,11 +374,12 @@ class TestZenEvalPromptVersioning:
     """Test prompt registration, loading, and aliasing."""
 
     @pytest.fixture(autouse=True)
-    def _setup_db(self):
+    def _setup_db(self, monkeypatch):
         """Set up a fresh zen_eval database for each test."""
         self.db_path = os.path.join(_TEMP_DIR, f"zeneval_{uuid.uuid4().hex}.db")
         import zen_eval
 
+        monkeypatch.setattr(zen_eval, "_DB_PATH", self.db_path)
         zen_eval.init_db(self.db_path)
         yield
 
@@ -456,10 +457,11 @@ class TestZenEvalFeedback:
     """Test feedback recording and retrieval."""
 
     @pytest.fixture(autouse=True)
-    def _setup_db(self):
+    def _setup_db(self, monkeypatch):
         self.db_path = os.path.join(_TEMP_DIR, f"zeneval_{uuid.uuid4().hex}.db")
         import zen_eval
 
+        monkeypatch.setattr(zen_eval, "_DB_PATH", self.db_path)
         zen_eval.init_db(self.db_path)
         yield
 
@@ -638,11 +640,12 @@ class TestModelScanning:
 class TestZenEvalDB:
     """Test zen_eval database lifecycle."""
 
-    def test_init_db_creates_tables(self):
+    def test_init_db_creates_tables(self, monkeypatch):
         """init_db should create all required tables."""
         import zen_eval
 
         db_path = os.path.join(_TEMP_DIR, f"zeneval_tables_{uuid.uuid4().hex}.db")
+        monkeypatch.setattr(zen_eval, "_DB_PATH", db_path)
         zen_eval.init_db(db_path)
         conn = sqlite3.connect(db_path)
         tables = {
@@ -653,11 +656,12 @@ class TestZenEvalDB:
         assert "prompts" in tables
         assert "prompt_aliases" in tables
 
-    def test_init_db_idempotent(self):
+    def test_init_db_idempotent(self, monkeypatch):
         """Calling init_db twice should not fail."""
         import zen_eval
 
         db_path = os.path.join(_TEMP_DIR, f"zeneval_idem_{uuid.uuid4().hex}.db")
+        monkeypatch.setattr(zen_eval, "_DB_PATH", db_path)
         zen_eval.init_db(db_path)
         zen_eval.init_db(db_path)  # second call should not raise
 

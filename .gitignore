@@ -60,3 +60,17 @@ benchmark_results.json
 # Editor/tool backups and transpiler output (removed 2026-12-06; history keeps them)
 *.bak
 rust_output/
+
+# Standardized X-Ray / Rustify scratch & artifact ignores
+.xray/backups/
+.xray/rustify_crate/
+.xray/rustify_crate/target/
+.xray/launcher_crate/
+.xray/launcher_crate/target/
+.xray/transpile/
+.xray/testgen/
+.xray/*_checkpoints.db*
+.xray/*.json
+.xray/studio.html
+.xray/enhancements/
+.xray/cleanup/

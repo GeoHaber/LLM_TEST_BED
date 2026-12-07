@@ -138,14 +138,26 @@ class TestConnectionErrorHandling:
 class TestServerLifecycle:
     """Server should release port on shutdown."""
 
-    def test_port_is_free_before_bind(self):
-        """The test port (18131) should be free for a new server."""
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    def test_port_is_released_after_shutdown(self):
+        """A ThreadingHTTPServer started on an ephemeral port releases the port on shutdown."""
+        server = cb.ThreadingHTTPServer(("127.0.0.1", 0), cb.ComparatorHandler)
+        port = server.server_address[1]
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
         try:
-            result = sock.connect_ex(("127.0.0.1", 18131))
-            assert result != 0, "Port 18131 should be free"
+            with socket.create_connection(("127.0.0.1", port), timeout=2) as sock:
+                assert sock.getsockname()[0] == "127.0.0.1"
         finally:
-            sock.close()
+            server.shutdown()
+            server.server_close()
+            t.join(timeout=2)
+
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            result = probe.connect_ex(("127.0.0.1", port))
+            assert result != 0, f"Port {port} should be released after server_close()"
+        finally:
+            probe.close()
 
     def test_cache_thread_is_daemon(self):
         """The _warm_cache background thread must be daemon."""

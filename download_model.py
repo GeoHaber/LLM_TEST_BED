@@ -92,10 +92,10 @@ def _cli_download_progress() -> Iterator[None]:
 
     logging.getLogger("huggingface_hub").setLevel(logging.INFO)
     try:
-        from huggingface_hub.utils import enable_progress_bars
+        from huggingface_hub.utils.tqdm import enable_progress_bars
 
         enable_progress_bars()
-    except (ImportError, AttributeError):
+    except ImportError, AttributeError:
         pass
 
     real_err = sys.stderr
@@ -250,23 +250,21 @@ def _apply_hf_hub_download_tweaks() -> None:
         import huggingface_hub.constants as hf_constants  # type: ignore[import-untyped]
 
         hf_constants.DOWNLOAD_CHUNK_SIZE = chunk
-    except (ImportError, AttributeError):
+    except ImportError, AttributeError:
         pass
 
 
 def _install_line_logged_tqdm() -> Any:
     """
     Hugging Face http_get uses tqdm with carriage-return refresh; Docker log drivers often show one frozen line.
-    Subclass tqdm and emit newline status to stdout every few percent / MiB.
+    Return a tqdm subclass that emits newline status to stdout every few percent / MiB.
     """
     try:
-        import huggingface_hub.file_download as fd  # type: ignore[import-untyped]
+        from tqdm import tqdm as _Base
     except ImportError:  # xray: ignore[QUAL-002]
-        return
+        return None
 
-    _Base = fd.tqdm
-
-    class _LineLoggedTqdm(_Base):  # type: ignore[misc,valid-type]
+    class _LineLoggedTqdm(_Base):
         """tqdm that also prints a plain line per 1% or 8 MB, for logs without a terminal."""
 
         __slots__ = ("_zenai_last_log_pct", "_zenai_last_log_n")
@@ -278,7 +276,7 @@ def _install_line_logged_tqdm() -> Any:
             self._zenai_last_log_pct = -1.0
             self._zenai_last_log_n = 0
 
-        def update(self, n: int = 1) -> Any:
+        def update(self, n: float | None = 1) -> bool | None:
             """Advance the bar, and print a progress line when enough has changed."""
             r = super().update(n)
             total = self.total
@@ -304,8 +302,14 @@ def _install_line_logged_tqdm() -> Any:
                 self._zenai_last_log_n = n_done
             return r
 
-    fd.tqdm = _LineLoggedTqdm  # type: ignore[assignment]
-    return None
+    try:
+        import huggingface_hub.file_download as fd
+
+        if hasattr(fd, "tqdm"):
+            fd.tqdm = _LineLoggedTqdm  # type: ignore[attr-defined]
+    except ImportError:  # xray: ignore[QUAL-002]
+        pass
+    return _LineLoggedTqdm
 
 
 @contextlib.contextmanager
@@ -406,7 +410,7 @@ def main() -> int:
         )  # xray: ignore[PY-004]
         return 1
 
-    _install_line_logged_tqdm()
+    tqdm_cls = _install_line_logged_tqdm()
 
     repo_id, filename = resolve_repo_and_file(args)
     cache_root = Path(os.environ.get("MODEL_CACHE_DIR", "./models")).expanduser().resolve()
@@ -427,13 +431,19 @@ def main() -> int:
         "[model] downloading (tqdm + periodic [model] … lines below)…", flush=True
     )  # xray: ignore[PY-004]
 
+    revision = os.environ.get("MODEL_REVISION") or None
+    dl_kwargs: dict[str, Any] = {
+        "repo_id": repo_id,
+        "filename": filename,
+        "local_dir": str(target_dir),
+    }
+    if revision is not None:
+        dl_kwargs["revision"] = revision
+    if tqdm_cls is not None:
+        dl_kwargs["tqdm_class"] = tqdm_cls
+
     with _cli_download_progress(), _download_heartbeat():
-        local_path = hf_hub_download(
-            repo_id=repo_id,
-            filename=filename,
-            local_dir=str(target_dir),
-            local_dir_use_symlinks=False,
-        )
+        local_path = hf_hub_download(**dl_kwargs)  # nosec B615
 
     print(f"[model] downloaded: {local_path}", flush=True)  # xray: ignore[PY-004]
     return 0

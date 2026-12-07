@@ -1,28 +1,37 @@
 """The model list and the context cap read the real GGUF header.
 
 A file name says little (no trained context length). The header says it, and
-the backend fills a header cache in a background thread. That thread needs the
-`gguf` package; without it the thread died on the first model and the context
-cap never applied.
+the backend fills a header cache in a background thread via zen_core_libs'
+built-in struct GGUF header parser (no external `gguf` package required).
 """
 
 import os
+import struct
 import threading
 
-import gguf
 from conftest import START_GGUF_FILL, SUITE_STORE, wait_until
 from zen_core_libs.llm import gguf_utils
 
 import comparator_backend as cb
 
 
+def _gguf_str(s: str) -> bytes:
+    raw = s.encode("utf-8")
+    return struct.pack("<Q", len(raw)) + raw
+
+
 def _tiny_gguf(path: str, arch: str, ctx: int) -> str:
-    w = gguf.GGUFWriter(path, arch)
-    w.add_context_length(ctx)
-    w.write_header_to_file()
-    w.write_kv_data_to_file()
-    w.write_tensors_to_file()
-    w.close()
+    """Write a minimal GGUF v3 file with general.architecture and <arch>.context_length."""
+    kv = bytearray()
+    # KV 1: general.architecture (type 8 = string)
+    kv += _gguf_str("general.architecture") + struct.pack("<I", 8) + _gguf_str(arch)
+    # KV 2: <arch>.context_length (type 4 = uint32)
+    kv += _gguf_str(f"{arch}.context_length") + struct.pack("<II", 4, ctx)
+
+    header = b"GGUF" + struct.pack("<IQQ", 3, 0, 2)  # version=3, tensor_count=0, kv_count=2
+    with open(path, "wb") as f:
+        f.write(header)
+        f.write(kv)
     return path
 
 

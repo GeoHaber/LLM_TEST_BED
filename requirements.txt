@@ -1,10 +1,7 @@
 # Mirror of [project].dependencies in pyproject.toml (tests/test_dependency_lists.py
 # keeps them equal). zen-core-libs is not on PyPI: put the sibling checkout
 # ../zen_core_libs on PYTHONPATH or pip install it from there.
-# zen_core_libs reads GGUF headers (architecture, trained context) with it.
-# 0.10.0 imports sentencepiece without declaring it.
-gguf==0.19.0
-huggingface_hub==0.36.0
+huggingface-hub>=1.0,<2.0
 # The app's Install button installs the newest build with native CPU/GPU flags.
 llama-cpp-python>=0.3.16
 psutil==7.2.1

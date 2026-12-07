@@ -2,7 +2,6 @@
 
 import os
 import re
-
 import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -30,9 +29,10 @@ def test_requirements_mirror_pyproject():
     assert _requirements() == _pyproject()
 
 
-def test_gguf_is_declared():
-    # zen_core_libs reads GGUF headers with it; without it the header cache never fills
-    assert any(d.startswith("gguf==") for d in _pyproject())
+def test_gguf_is_not_declared():
+    # zen_core_libs uses its built-in struct GGUF header parser; gguf is not needed.
+    assert not any(d.startswith("gguf") for d in _pyproject())
+    assert not any(d.startswith("gguf") for d in _requirements())
 
 
 def test_no_doc_lives_in_two_places():

@@ -29,8 +29,11 @@ def test_the_launcher_never_falls_back_to_another_python():
 
 def test_the_launcher_checks_the_venv_can_run_the_app_before_starting():
     src = _bat("Run_me.bat")
-    check = src.index("import zen_core_libs, gguf")
+    check = src.index("import zen_core_libs")
     assert check < src.index('start "Backend"')
+    assert "MODELS_ROOT" in src
+    assert "SWARM_MODELS_DIR" not in src
+    assert "gguf" not in src.lower()
 
 
 def test_the_setup_it_prints_installs_prebuilt_llama_cpp():

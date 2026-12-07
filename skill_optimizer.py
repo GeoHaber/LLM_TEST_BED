@@ -22,16 +22,19 @@ import uuid
 import zipfile
 from io import BytesIO
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 # ── Pydantic schemas for structured agent output ─────────────────────────────
 
-try:
+if TYPE_CHECKING:
     from pydantic import BaseModel, Field
-except ImportError:  # xray: ignore[QUAL-002]
-    # Lightweight fallback if pydantic not available at import time
-    BaseModel = object  # type: ignore[misc,assignment]
-    Field = lambda **kw: None  # type: ignore[assignment] # noqa: E731
+else:
+    try:
+        from pydantic import BaseModel, Field
+    except ImportError:  # xray: ignore[QUAL-002]
+        # Lightweight fallback if pydantic not available at import time
+        BaseModel = object  # type: ignore[misc,assignment]
+        Field = lambda **kw: None  # type: ignore[assignment] # noqa: E731
 
 
 class FailureAnalysis(BaseModel):
@@ -968,7 +971,7 @@ def load_example_skill(example_name: str) -> tuple[dict, list]:
                 with open(full_path, "r", encoding="utf-8") as f:
                     skill_files[rel_path] = f.read()
                 file_list.append(rel_path)
-            except (UnicodeDecodeError, OSError):
+            except UnicodeDecodeError, OSError:
                 continue
 
     return skill_files, file_list

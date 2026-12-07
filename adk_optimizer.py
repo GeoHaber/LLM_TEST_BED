@@ -12,12 +12,15 @@ Only imported when ADK is available AND a Gemini API key is provided.
 """
 
 import asyncio
-import os
+import logging
+import threading
+from typing import Any
 
-from google.adk.agents import Agent  # xray: ignore[SEC-015]
-from google.adk.runners import Runner  # xray: ignore[SEC-015]
-from google.adk.sessions import InMemorySessionService  # xray: ignore[SEC-015]
-from google.genai import types  # xray: ignore[SEC-015]
+import google.adk.sessions as _adk_sessions  # type: ignore[import-not-found]
+import google.genai as genai  # type: ignore[import-not-found]  # xray: ignore[SEC-015]
+from google.adk.agents import Agent  # type: ignore[import-not-found]  # xray: ignore[SEC-015]
+from google.adk.runners import Runner  # type: ignore[import-not-found]  # xray: ignore[SEC-015]
+from google.genai import types  # type: ignore[import-not-found]  # xray: ignore[SEC-015]
 
 from skill_optimizer import (
     ANALYST_SYSTEM,
@@ -28,6 +31,25 @@ from skill_optimizer import (
     SkillOptimizer,
 )
 
+logger = logging.getLogger(__name__)
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
+
+def _build_adk_model(model: str, genai_client: Any) -> Any:
+    """Attach a per-instance GenAI client to ADK's Gemini model when available."""
+    if genai_client is None:
+        return model
+    try:
+        from google.adk.models.google_llm import Gemini  # type: ignore[import-not-found]
+
+        gemini_model = Gemini(model=model)
+        # Inject the scoped Client so ADK never requires global GOOGLE_API_KEY mutation.
+        gemini_model.__dict__["api_client"] = genai_client
+        return gemini_model
+    except Exception:
+        logger.debug("_build_adk_model: error caught, falling back", exc_info=True)
+        return model
+
 
 class ADKSkillOptimizer(SkillOptimizer):
     """SkillOptimizer whose three personas are ADK agents on Gemini.
@@ -35,40 +57,63 @@ class ADKSkillOptimizer(SkillOptimizer):
     The analyst and mutator agents carry structured output schemas.
     """
 
-    def __init__(self, api_key: str, model: str = "gemini-2.5-flash-preview-04-17"):
+    def __init__(self, api_key: str, model: str = DEFAULT_GEMINI_MODEL):
+        if not api_key or not str(api_key).strip():
+            raise ValueError("api_key is required")
         super().__init__(model_path=model)
-        os.environ["GOOGLE_API_KEY"] = api_key
+        self._api_key = api_key
         self.model = model
-        self._session_service = InMemorySessionService()
+        self.last_error: str | None = None
+        client_cls = getattr(genai, "Client", None)
+        self._genai_client = client_cls(api_key=api_key) if callable(client_cls) else None
+        adk_model = _build_adk_model(model, self._genai_client)
+        self._session_service = _adk_sessions.InMemorySessionService()
         self._call_id = 0
         # One loop for the optimizer's life: Gemini's async client binds to the
         # loop it first ran on, so a fresh loop per call breaks every later call.
         self._loop = asyncio.new_event_loop()
+        self._loop_lock = threading.Lock()
         self._agents = {
-            EXECUTOR_SYSTEM: Agent(name="executor", model=model, instruction=EXECUTOR_SYSTEM),
+            EXECUTOR_SYSTEM: Agent(name="executor", model=adk_model, instruction=EXECUTOR_SYSTEM),
             ANALYST_SYSTEM: Agent(
                 name="analyst",
-                model=model,
+                model=adk_model,
                 instruction=ANALYST_SYSTEM,
                 output_schema=FailureAnalysis,
             ),
             MUTATOR_SYSTEM: Agent(
                 name="mutator",
-                model=model,
+                model=adk_model,
                 instruction=MUTATOR_SYSTEM,
                 output_schema=SkillMutation,
             ),
         }
 
+    def close(self) -> None:
+        """Close the dedicated asyncio event loop owned by this optimizer."""
+        with self._loop_lock:
+            if not self._loop.is_closed():
+                self._loop.close()
+
+    def __enter__(self) -> "ADKSkillOptimizer":
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        self.close()
+
     def _chat(self, system_prompt: str, user_content: str) -> str:
-        """Ask the agent for *system_prompt*'s persona. Runs on the optimizer's worker thread."""
-        try:
-            return self._loop.run_until_complete(
-                self._ask(self._agents[system_prompt], user_content)
-            )
-        except Exception as e:
-            print(f"[adk_optimizer] Chat error: {e}", flush=True)  # xray: ignore[PY-004]
-            return ""
+        """Ask the agent for *system_prompt*'s persona. Thread-safe via _loop_lock."""
+        with self._loop_lock:
+            if self._loop.is_closed():
+                raise RuntimeError("ADKSkillOptimizer is closed")
+            try:
+                return self._loop.run_until_complete(
+                    self._ask(self._agents[system_prompt], user_content)
+                )
+            except Exception as e:
+                self.last_error = str(e)
+                logger.exception("ADKSkillOptimizer chat error (model=%s): %s", self.model, e)
+                raise
 
     async def _ask(self, agent: Agent, prompt: str) -> str:
         """Run an ADK agent with a prompt, return its text response."""
