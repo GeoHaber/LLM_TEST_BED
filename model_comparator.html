@@ -7,19 +7,21 @@
 <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"/>
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="zen_design.css"/>
+<script src="zen_theme.js"></script>
 <script>
 tailwind.config = {
   darkMode: "class",
   theme: {
     extend: {
       colors: {
-        "primary": "#6366f1",
-        "background-light": "#f8fafc",
-        "background-dark": "#0f1117",
-        "neutral-dark": "#1a1d2e",
-        "border-dark": "#1e293b",
-        "surface": "#111827",
-        "surface-2": "#1e2235",
+        "primary": "var(--zen-accent, #0a84ff)",
+        "background-light": "var(--zen-bg, #f5f7fa)",
+        "background-dark": "var(--zen-bg, #0b0e14)",
+        "neutral-dark": "var(--zen-surface, #121722)",
+        "border-dark": "var(--zen-line-hex, #222b3a)",
+        "surface": "var(--zen-surface, #121722)",
+        "surface-2": "var(--zen-surface-2, #182030)",
       },
       fontFamily: { "display": ["Inter"] },
     },
@@ -41,7 +43,7 @@ body { font-family: 'Inter', sans-serif; }
 /* ── Tab navigation ── */
 .nav-tab { padding: 8px 16px; font-size: 13px; font-weight: 600; color: #94a3b8; border-bottom: 2px solid transparent; cursor: pointer; transition: all 0.15s; white-space: nowrap; background: none; border-top: none; border-left: none; border-right: none; }
 .nav-tab:hover { color: #e2e8f0; }
-.nav-tab.active { color: #6366f1; border-bottom-color: #6366f1; }
+.nav-tab.active { color: var(--zen-accent, #0a84ff); border-bottom-color: var(--zen-accent, #0a84ff); }
 
 /* ── Tab panels ── */
 .tab-content { display: none; }
@@ -224,6 +226,11 @@ body { font-family: 'Inter', sans-serif; }
       <span id="hwInfoLoading" class="text-[10px] whitespace-nowrap">detecting...</span>
     </div>
     <div class="w-px h-4 bg-slate-700"></div>
+    <select data-zen-preset-select aria-label="Visual style" class="zen-preset-select" title="Visual style preset (Alt+Shift+D)">
+      <option value="cupertino">A. Cupertino Calm</option>
+      <option value="precision">B. Precision Studio</option>
+      <option value="editorial">C. Editorial Focus</option>
+    </select>
     <button onclick="toggleTheme()" class="flex items-center gap-1 px-2 py-1 rounded-md border border-slate-700 text-slate-400 hover:border-primary hover:text-primary text-xs font-semibold transition-all">
       <span class="material-symbols-outlined" style="font-size:14px;" id="themeIcon">light_mode</span>
       <span id="themeLabel">Light</span>

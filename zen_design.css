@@ -1,0 +1,227 @@
+/* zen-design SSOT stylesheet — Light & Dark × 3 Showroom Presets
+   A. Cupertino Calm (default) | B. Precision Studio | C. Editorial Focus */
+
+:root {
+  --zen-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --zen-font-mono: ui-monospace, SFMono-Regular, "Cascadia Code", Menlo, Consolas, monospace;
+
+  /* Default: A. Cupertino Calm (Light) */
+  --zen-radius-card: 12px;
+  --zen-radius-ctrl: 8px;
+  --zen-bg: #f5f7fa;
+  --zen-surface: #ffffff;
+  --zen-surface-2: #eef2f7;
+  --zen-sidebar: #eef2f6;
+  --zen-sidebar-hex: #eef2f6;
+  --zen-line: #dce3ec;
+  --zen-line-hex: #dce3ec;
+  --zen-line-strong: #c4cfdd;
+  --zen-line-strong-hex: #c4cfdd;
+  --zen-ink: #0f172a;
+  --zen-ink-2: #475569;
+  --zen-ink-3: #64748b;
+  --zen-accent: #0071e3;
+  --zen-accent-hover: #005bb5;
+  --zen-accent-ink: #ffffff;
+  --zen-ok: #15803d;
+  --zen-warn: #b45309;
+  --zen-bad: #dc2626;
+}
+
+:root[data-zen-preset="precision"] {
+  --zen-radius-card: 6px;
+  --zen-radius-ctrl: 5px;
+  --zen-bg: #fafafa;
+  --zen-surface: #ffffff;
+  --zen-surface-2: #f1f3f5;
+  --zen-sidebar: #f4f5f7;
+  --zen-sidebar-hex: #f4f5f7;
+  --zen-line: #e2e5e9;
+  --zen-line-hex: #e2e5e9;
+  --zen-line-strong: #cbd0d8;
+  --zen-line-strong-hex: #cbd0d8;
+  --zen-ink: #090d16;
+  --zen-ink-2: #4b5563;
+  --zen-ink-3: #6b7280;
+  --zen-accent: #059669;
+  --zen-accent-hover: #047857;
+  --zen-accent-ink: #ffffff;
+  --zen-ok: #047857;
+  --zen-warn: #b45309;
+  --zen-bad: #be123c;
+}
+
+:root[data-zen-preset="editorial"] {
+  --zen-radius-card: 16px;
+  --zen-radius-ctrl: 10px;
+  --zen-bg: #f7f4ef;
+  --zen-surface: #fffdf9;
+  --zen-surface-2: #efeae2;
+  --zen-sidebar: #f2ece3;
+  --zen-sidebar-hex: #f2ece3;
+  --zen-line: #e2dad0;
+  --zen-line-hex: #e2dad0;
+  --zen-line-strong: #cdc2b4;
+  --zen-line-strong-hex: #cdc2b4;
+  --zen-ink: #1f1c18;
+  --zen-ink-2: #5c544b;
+  --zen-ink-3: #82786d;
+  --zen-accent: #c85a3c;
+  --zen-accent-hover: #ab492e;
+  --zen-accent-ink: #ffffff;
+  --zen-ok: #2d6a4f;
+  --zen-warn: #b5651d;
+  --zen-bad: #b8332a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(.light) {
+    --zen-bg: #0b0e14;
+    --zen-surface: #121722;
+    --zen-surface-2: #182030;
+    --zen-sidebar: #0e131c;
+    --zen-sidebar-hex: #0e131c;
+    --zen-line: #222b3a;
+    --zen-line-hex: #222b3a;
+    --zen-line-strong: #2f3b4e;
+    --zen-line-strong-hex: #2f3b4e;
+    --zen-ink: #edf2f7;
+    --zen-ink-2: #9aa6b8;
+    --zen-ink-3: #647084;
+    --zen-accent: #0a84ff;
+    --zen-accent-hover: #0070e0;
+    --zen-accent-ink: #ffffff;
+    --zen-ok: #30d158;
+    --zen-warn: #ffd60a;
+    --zen-bad: #ff453a;
+  }
+
+  :root:not([data-theme="light"]):not(.light)[data-zen-preset="precision"] {
+    --zen-radius-card: 6px;
+    --zen-radius-ctrl: 5px;
+    --zen-bg: #06080b;
+    --zen-surface: #0d1117;
+    --zen-surface-2: #151b23;
+    --zen-sidebar: #090c10;
+    --zen-sidebar-hex: #090c10;
+    --zen-line: #212834;
+    --zen-line-hex: #212834;
+    --zen-line-strong: #303a4a;
+    --zen-line-strong-hex: #303a4a;
+    --zen-ink: #f0f4f8;
+    --zen-ink-2: #9ba5b4;
+    --zen-ink-3: #636e7e;
+    --zen-accent: #10b981;
+    --zen-accent-hover: #059669;
+    --zen-accent-ink: #03150d;
+    --zen-ok: #34d399;
+    --zen-warn: #f59e0b;
+    --zen-bad: #f43f5e;
+  }
+
+  :root:not([data-theme="light"]):not(.light)[data-zen-preset="editorial"] {
+    --zen-radius-card: 16px;
+    --zen-radius-ctrl: 10px;
+    --zen-bg: #121110;
+    --zen-surface: #1b1917;
+    --zen-surface-2: #25221f;
+    --zen-sidebar: #161412;
+    --zen-sidebar-hex: #161412;
+    --zen-line: #2c2824;
+    --zen-line-hex: #2c2824;
+    --zen-line-strong: #3d3731;
+    --zen-line-strong-hex: #3d3731;
+    --zen-ink: #f3eee7;
+    --zen-ink-2: #b5aba0;
+    --zen-ink-3: #7d746b;
+    --zen-accent: #e07a5f;
+    --zen-accent-hover: #cc664b;
+    --zen-accent-ink: #ffffff;
+    --zen-ok: #52b788;
+    --zen-warn: #e9c46a;
+    --zen-bad: #e76f51;
+  }
+}
+
+:root:is(.dark, [data-theme="dark"], [data-zen-mode="dark"]) {
+  --zen-bg: #0b0e14;
+  --zen-surface: #121722;
+  --zen-surface-2: #182030;
+  --zen-sidebar: #0e131c;
+  --zen-sidebar-hex: #0e131c;
+  --zen-line: #222b3a;
+  --zen-line-hex: #222b3a;
+  --zen-line-strong: #2f3b4e;
+  --zen-line-strong-hex: #2f3b4e;
+  --zen-ink: #edf2f7;
+  --zen-ink-2: #9aa6b8;
+  --zen-ink-3: #647084;
+  --zen-accent: #0a84ff;
+  --zen-accent-hover: #0070e0;
+  --zen-accent-ink: #ffffff;
+  --zen-ok: #30d158;
+  --zen-warn: #ffd60a;
+  --zen-bad: #ff453a;
+}
+
+:root:is(.dark, [data-theme="dark"], [data-zen-mode="dark"])[data-zen-preset="precision"] {
+  --zen-radius-card: 6px;
+  --zen-radius-ctrl: 5px;
+  --zen-bg: #06080b;
+  --zen-surface: #0d1117;
+  --zen-surface-2: #151b23;
+  --zen-sidebar: #090c10;
+  --zen-sidebar-hex: #090c10;
+  --zen-line: #212834;
+  --zen-line-hex: #212834;
+  --zen-line-strong: #303a4a;
+  --zen-line-strong-hex: #303a4a;
+  --zen-ink: #f0f4f8;
+  --zen-ink-2: #9ba5b4;
+  --zen-ink-3: #636e7e;
+  --zen-accent: #10b981;
+  --zen-accent-hover: #059669;
+  --zen-accent-ink: #03150d;
+  --zen-ok: #34d399;
+  --zen-warn: #f59e0b;
+  --zen-bad: #f43f5e;
+}
+
+:root:is(.dark, [data-theme="dark"], [data-zen-mode="dark"])[data-zen-preset="editorial"] {
+  --zen-radius-card: 16px;
+  --zen-radius-ctrl: 10px;
+  --zen-bg: #121110;
+  --zen-surface: #1b1917;
+  --zen-surface-2: #25221f;
+  --zen-sidebar: #161412;
+  --zen-sidebar-hex: #161412;
+  --zen-line: #2c2824;
+  --zen-line-hex: #2c2824;
+  --zen-line-strong: #3d3731;
+  --zen-line-strong-hex: #3d3731;
+  --zen-ink: #f3eee7;
+  --zen-ink-2: #b5aba0;
+  --zen-ink-3: #7d746b;
+  --zen-accent: #e07a5f;
+  --zen-accent-hover: #cc664b;
+  --zen-accent-ink: #ffffff;
+  --zen-ok: #52b788;
+  --zen-warn: #e9c46a;
+  --zen-bad: #e76f51;
+}
+
+.zen-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.zen-preset-select {
+  background: var(--zen-surface);
+  color: var(--zen-ink);
+  border: 1px solid var(--zen-line);
+  border-radius: var(--zen-radius-ctrl);
+  padding: 5px 10px;
+  font-family: var(--zen-font-sans);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
