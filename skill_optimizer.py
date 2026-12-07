@@ -21,7 +21,7 @@ import time
 import uuid
 import zipfile
 from io import BytesIO
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 # ── Pydantic schemas for structured agent output ─────────────────────────────
@@ -909,6 +909,180 @@ def export_training_data(session_id: str) -> dict:
     return {
         "dpo_jsonl": "\n".join(dpo_lines),
         "sft_jsonl": "\n".join(sft_lines),
+    }
+
+
+def collect_skill_lab_trajectories(
+    session_id: Optional[str] = None,
+    *,
+    feedback_rows: Optional[list[dict[str, Any]]] = None,
+    min_sft_score: float = 7.0,
+    min_dpo_margin: float = 1.5,
+    system_prompt: str = "",
+) -> dict[str, list[dict[str, Any]]]:
+    """Collect normalized SFT and DPO training trajectories from Skill Lab & zen_eval.
+
+    Combines Skill Lab session ``sft_examples`` / ``dpo_pairs`` (when *session_id*
+    is provided) with optional ``zen_eval`` feedback records (where high-scoring
+    responses become SFT examples and score deltas on identical prompts yield DPO
+    preference pairs).
+    """
+    sft_records: list[dict[str, Any]] = []
+    dpo_records: list[dict[str, Any]] = []
+
+    if session_id is not None:
+        session = get_skill_session(session_id)
+        if not session:
+            raise ValueError(f"Session {session_id} not found")
+        final = session.get("final_result") or {}
+        default_prompt = (
+            system_prompt
+            or session.get("current_skill_content")
+            or session.get("original_skill_content")
+            or ""
+        )
+        for ex in final.get("sft_examples", []):
+            output_text = str(ex.get("output", "") or "").strip()
+            if not output_text:
+                continue
+            sft_records.append(
+                {
+                    "instruction": str(ex.get("instruction", "") or default_prompt),
+                    "input": str(ex.get("input", "") or ""),
+                    "output": output_text,
+                    "source": "skill_lab_session",
+                    "session_id": session_id,
+                }
+            )
+        for pair in final.get("dpo_pairs", []):
+            chosen = str(pair.get("chosen", "") or "").strip()
+            rejected = str(pair.get("rejected", "") or "").strip()
+            if not chosen or not rejected or chosen == rejected:
+                continue
+            dpo_records.append(
+                {
+                    "prompt": str(pair.get("prompt", "") or default_prompt or "Improve skill prompt"),
+                    "chosen": chosen,
+                    "rejected": rejected,
+                    "margin": float(pair.get("margin", 0.0) or 0.0),
+                    "source": "skill_lab_session",
+                    "session_id": session_id,
+                }
+            )
+
+    if feedback_rows:
+        grouped: dict[str, list[tuple[float, str, dict[str, Any]]]] = {}
+        for row in feedback_rows:
+            prompt_text = str(row.get("prompt", "") or "").strip()
+            resp_text = str(row.get("response", "") or "").strip()
+            if not prompt_text or not resp_text:
+                continue
+            raw_score = row.get("human_score")
+            if raw_score is None:
+                raw_score = row.get("auto_score", 0.0)
+            try:
+                score = float(raw_score)
+            except (TypeError, ValueError):
+                continue
+            judge_name = str(row.get("judge_name", "") or "skill_eval")
+            instr = system_prompt or f"Respond accurately for evaluation profile '{judge_name}'."
+            if score >= min_sft_score:
+                sft_records.append(
+                    {
+                        "instruction": instr,
+                        "input": prompt_text,
+                        "output": resp_text,
+                        "score": score,
+                        "source": "zen_eval_feedback",
+                    }
+                )
+            grouped.setdefault(prompt_text, []).append((score, resp_text, row))
+
+        for prompt_text, candidates in grouped.items():
+            if len(candidates) < 2:
+                continue
+            ranked = sorted(candidates, key=lambda item: item[0], reverse=True)
+            best_score, best_resp, _ = ranked[0]
+            for low_score, low_resp, _ in ranked[1:]:
+                margin = round(best_score - low_score, 3)
+                if margin >= min_dpo_margin and best_resp != low_resp:
+                    dpo_records.append(
+                        {
+                            "prompt": prompt_text,
+                            "chosen": best_resp,
+                            "rejected": low_resp,
+                            "margin": margin,
+                            "source": "zen_eval_feedback",
+                        }
+                    )
+
+    return {"sft": sft_records, "dpo": dpo_records}
+
+
+def _write_jsonl_records(path: Path, records: list[dict[str, Any]]) -> Path:
+    """Write *records* as UTF-8 JSONL, creating parent directories if needed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [json.dumps(rec, ensure_ascii=False) for rec in records]
+    payload = ("\n".join(lines) + "\n") if lines else ""
+    path.write_text(payload, encoding="utf-8")
+    return path
+
+
+def export_feedback_trajectories(
+    feedback_rows: list[dict[str, Any]],
+    output_dir: str | Path,
+    *,
+    min_sft_score: float = 7.0,
+    min_dpo_margin: float = 1.5,
+    system_prompt: str = "",
+) -> dict[str, Any]:
+    """Export ``zen_eval`` feedback rows into ``sft.jsonl`` and ``dpo.jsonl``."""
+    trajectories = collect_skill_lab_trajectories(
+        session_id=None,
+        feedback_rows=feedback_rows,
+        min_sft_score=min_sft_score,
+        min_dpo_margin=min_dpo_margin,
+        system_prompt=system_prompt,
+    )
+    out_dir = Path(output_dir)
+    sft_path = _write_jsonl_records(out_dir / "sft.jsonl", trajectories["sft"])
+    dpo_path = _write_jsonl_records(out_dir / "dpo.jsonl", trajectories["dpo"])
+    return {
+        "output_dir": str(out_dir),
+        "sft_path": str(sft_path),
+        "dpo_path": str(dpo_path),
+        "sft_count": len(trajectories["sft"]),
+        "dpo_count": len(trajectories["dpo"]),
+    }
+
+
+def export_session_trajectories(
+    session_id: str,
+    output_dir: str | Path,
+    *,
+    feedback_rows: Optional[list[dict[str, Any]]] = None,
+    min_sft_score: float = 7.0,
+    min_dpo_margin: float = 1.5,
+    system_prompt: str = "",
+) -> dict[str, Any]:
+    """Export a Skill Lab session's trajectories (+ optional feedback) to ``sft.jsonl`` / ``dpo.jsonl``."""
+    trajectories = collect_skill_lab_trajectories(
+        session_id=session_id,
+        feedback_rows=feedback_rows,
+        min_sft_score=min_sft_score,
+        min_dpo_margin=min_dpo_margin,
+        system_prompt=system_prompt,
+    )
+    out_dir = Path(output_dir)
+    sft_path = _write_jsonl_records(out_dir / "sft.jsonl", trajectories["sft"])
+    dpo_path = _write_jsonl_records(out_dir / "dpo.jsonl", trajectories["dpo"])
+    return {
+        "session_id": session_id,
+        "output_dir": str(out_dir),
+        "sft_path": str(sft_path),
+        "dpo_path": str(dpo_path),
+        "sft_count": len(trajectories["sft"]),
+        "dpo_count": len(trajectories["dpo"]),
     }
 
 

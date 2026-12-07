@@ -16,6 +16,7 @@ Endpoints:
 """
 
 import concurrent.futures
+import contextlib
 import gc
 import importlib
 import ipaddress
@@ -58,11 +59,11 @@ from zen_core_libs.llm.native_build import ensure_native_build as ensure_native_
 from zen_core_libs.llm.native_build import load_fingerprint as _load_saved_fingerprint
 from zen_core_libs.llm.reply_text import answer_text
 
-# ── Skill Lab imports (multi-agent skill optimizer) ─
+# ── Skill Lab & zen_eval imports ─────────────────────────────────────────────
 import skill_optimizer
-
-# ── zen_eval imports (multi-turn judges, feedback, prompt versioning, gateway) ─
+import skill_trainer
 import zen_eval
+from skill_trainer import GovernorYieldError
 
 # Vulkan GPU backend for llama-cpp-python. Must be set before llama_cpp is
 # imported (every llama_cpp import in this process is lazy, so here is early
@@ -304,6 +305,69 @@ def _compute_parallel_plan(
     return max_workers, threads_per_model
 
 
+def _check_governor_for_load(
+    app: str = "llm_testbed",
+    *,
+    requested_gpu_layers: int | None = None,
+    strict: bool | None = None,
+) -> dict[str, Any]:
+    """Consult zen_core_libs.resource.governor and :8800 health/VRAM before loading Llama."""
+    gpu_layers = (
+        requested_gpu_layers
+        if requested_gpu_layers is not None
+        else int(os.environ.get("LLM_N_GPU_LAYERS", "0"))
+    )
+    gate = skill_trainer.check_governor_gate(app=app)
+    strict_mode = (
+        skill_trainer._is_env_truthy("ZEN_TESTBED_STRICT_GOVERNOR") if strict is None else bool(strict)
+    )
+    if gate["should_yield"] and not gate["ignored"]:
+        if gpu_layers != 0 or strict_mode:
+            raise GovernorYieldError(gate["reason"], decision=gate)
+    return gate
+
+
+@contextlib.contextmanager
+def _governor_slot(
+    app: str = "llm_testbed",
+    *,
+    reason: str = "benchmark_comparison",
+    duration_s: float = 300.0,
+    require_vram: bool = False,
+):
+    """Acquire/release a governor priority slot cleanly in try/finally when safe & permitted."""
+    gpu_layers = int(os.environ.get("LLM_N_GPU_LAYERS", "0"))
+    gate = _check_governor_for_load(
+        app=app,
+        requested_gpu_layers=(gpu_layers if not require_vram else (gpu_layers or -1)),
+    )
+    claimed = False
+    if (
+        not gate["should_yield"]
+        and not skill_trainer._is_live_governor_state_protected()
+    ):
+        try:
+            gov_mod = skill_trainer._import_governor_module()
+
+            active, active_app, _ = gov_mod.is_priority_active()
+            if not active or active_app.strip().lower() == app.strip().lower():
+                claimed = bool(
+                    gov_mod.claim_priority(app=app, duration_s=duration_s, reason=reason)
+                )
+        except Exception:
+            claimed = False
+    try:
+        yield gate
+    finally:
+        if claimed:
+            try:
+                gov_mod = skill_trainer._import_governor_module()
+
+                gov_mod.release_priority(app=app)
+            except Exception:
+                pass
+
+
 def _get_or_load_model(
     path: str,
     n_ctx: int = 4096,
@@ -318,6 +382,12 @@ def _get_or_load_model(
     """
     import llama_cpp  # pyright: ignore[reportMissingImports] -- optional native build, absent in CI
 
+    n_gpu_layers = int(os.environ.get("LLM_N_GPU_LAYERS", "0"))
+    gate = _check_governor_for_load(app="llm_testbed", requested_gpu_layers=n_gpu_layers)
+    if gate.get("memory_layout", {}).get("trim_recommended") and not gate.get("ignored"):
+        if _model_cache.stats().get("models_cached", 0) > 0:
+            _evict_model_cache()
+
     thread_key = n_threads_override if n_threads_override is not None else "auto"
     batch_key = n_batch_override if n_batch_override is not None else "auto"
     cache_key = f"{path}::ctx{n_ctx}::thr={thread_key}::batch={batch_key}" + (
@@ -329,6 +399,11 @@ def _get_or_load_model(
         n_threads = n_threads_override or int(
             os.environ.get("LLM_THREADS", str(max(2, (os.cpu_count() or 4) // 2)))
         )
+        effective_gpu_layers = n_gpu_layers
+        if gate["should_yield"] and not gate["ignored"]:
+            effective_gpu_layers = 0
+            max_w = max(1, int(gate.get("memory_layout", {}).get("max_workers", 1)))
+            n_threads = min(n_threads, max(2, max_w * 2))
         try:
             model_size_mb = round(os.path.getsize(path) / (1024 * 1024))
         except OSError:  # xray: ignore[QUAL-002]
@@ -336,13 +411,12 @@ def _get_or_load_model(
         n_batch = n_batch_override or int(
             os.environ.get("LLM_N_BATCH", str(_choose_n_batch(model_size_mb)))
         )
-        n_gpu_layers = int(os.environ.get("LLM_N_GPU_LAYERS", "0"))
         kwargs: dict = dict(
             model_path=path,
             n_ctx=n_ctx,
             n_threads=max(1, n_threads),
-            n_gpu_layers=n_gpu_layers,
-            flash_attn=n_gpu_layers != 0,
+            n_gpu_layers=effective_gpu_layers,
+            flash_attn=effective_gpu_layers != 0,
             n_batch=n_batch,
             use_mmap=True,
             use_mlock=False,
@@ -1519,56 +1593,66 @@ def _run_models_parallel(
     max_workers, threads_per_model = _compute_parallel_plan(
         paths, params.get("n_ctx", 4096), perf_profile
     )
-    print(  # xray: ignore[PY-004]
-        f"[compare] Dispatching {len(paths)} model(s) in parallel "
-        f"(profile={perf_profile}, workers={max_workers}, threads/model={threads_per_model})...",
-        flush=True,
-    )
-    t0 = time.time()
-    results: dict[int, dict] = {}
 
-    def _finish(idx: int, fut: concurrent.futures.Future) -> None:
-        """Record model *idx*'s result (a thread error becomes a result) and report it."""
-        try:
-            result = fut.result()
-        except Exception as exc:
-            print(f"[compare] THREAD ERROR {paths[idx]}: {exc}", flush=True)  # xray: ignore[PY-004]
-            result = _model_result(paths[idx], response=f"❌ Thread error: {exc}", error=str(exc))
-        results[idx] = result
-        if on_result:
-            on_result(idx, result)
+    with _governor_slot(app="llm_testbed", reason="benchmark_comparison") as gate:
+        if gate.get("should_yield") and not gate.get("ignored"):
+            max_workers = 1
+        elif gate.get("memory_layout", {}).get("trim_recommended") and not gate.get("ignored"):
+            max_workers = min(
+                max_workers, max(1, int(gate["memory_layout"].get("max_workers", 1)))
+            )
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futures = {
-            pool.submit(_infer_one, p, prompt, system_prompt, params, threads_per_model): i
-            for i, p in enumerate(paths)
-        }
-        try:
-            for fut in concurrent.futures.as_completed(futures, timeout=timeout):
-                _finish(futures[fut], fut)
-        except concurrent.futures.TimeoutError:
-            for fut, idx in futures.items():
-                if idx in results:
-                    continue
-                if fut.done():  # finished between the timeout and here
-                    _finish(idx, fut)
-                    continue
-                fut.cancel()
-                print(
-                    f"[compare] TIMEOUT {paths[idx]} after {timeout}s", flush=True
-                )  # xray: ignore[PY-004]
-                results[idx] = _model_result(
-                    paths[idx],
-                    response=f"⏱ Inference timed out after {timeout}s",
-                    error="timeout",
-                    time_ms=timeout * 1000,
-                )
-                if on_result:
-                    on_result(idx, results[idx])
-    print(  # xray: ignore[PY-004]
-        f"[compare] All {len(paths)} models done in {time.time() - t0:.1f}s wall-clock", flush=True
-    )
-    return [results[i] for i in range(len(paths))]
+        print(  # xray: ignore[PY-004]
+            f"[compare] Dispatching {len(paths)} model(s) in parallel "
+            f"(profile={perf_profile}, workers={max_workers}, threads/model={threads_per_model})...",
+            flush=True,
+        )
+        t0 = time.time()
+        results: dict[int, dict] = {}
+
+        def _finish(idx: int, fut: concurrent.futures.Future) -> None:
+            """Record model *idx*'s result (a thread error becomes a result) and report it."""
+            try:
+                result = fut.result()
+            except Exception as exc:
+                print(f"[compare] THREAD ERROR {paths[idx]}: {exc}", flush=True)  # xray: ignore[PY-004]
+                result = _model_result(paths[idx], response=f"❌ Thread error: {exc}", error=str(exc))
+            results[idx] = result
+            if on_result:
+                on_result(idx, result)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = {
+                pool.submit(_infer_one, p, prompt, system_prompt, params, threads_per_model): i
+                for i, p in enumerate(paths)
+            }
+            try:
+                for fut in concurrent.futures.as_completed(futures, timeout=timeout):
+                    _finish(futures[fut], fut)
+            except concurrent.futures.TimeoutError:
+                for fut, idx in futures.items():
+                    if idx in results:
+                        continue
+                    if fut.done():  # finished between the timeout and here
+                        _finish(idx, fut)
+                        continue
+                    fut.cancel()
+                    print(
+                        f"[compare] TIMEOUT {paths[idx]} after {timeout}s", flush=True
+                    )  # xray: ignore[PY-004]
+                    results[idx] = _model_result(
+                        paths[idx],
+                        response=f"⏱ Inference timed out after {timeout}s",
+                        error="timeout",
+                        time_ms=timeout * 1000,
+                    )
+                    if on_result:
+                        on_result(idx, results[idx])
+        print(  # xray: ignore[PY-004]
+            f"[compare] All {len(paths)} models done in {time.time() - t0:.1f}s wall-clock",
+            flush=True,
+        )
+        return [results[i] for i in range(len(paths))]
 
 
 class ComparatorHandler(BaseHTTPRequestHandler):
@@ -2823,14 +2907,15 @@ class ComparatorHandler(BaseHTTPRequestHandler):
                         }
                         session["current_skill_content"] = d.get("improved_skill_content", "")
 
-                result = optimizer.optimize(
-                    skill_files=session["skill_files"],
-                    scenarios=session["scenarios"],
-                    evals=session["evals"],
-                    max_rounds=max_rounds,
-                    patience=patience,
-                    callback=callback,
-                )
+                with _governor_slot(app="llm_testbed", reason="skill_lab_optimize"):
+                    result = optimizer.optimize(
+                        skill_files=session["skill_files"],
+                        scenarios=session["scenarios"],
+                        evals=session["evals"],
+                        max_rounds=max_rounds,
+                        patience=patience,
+                        callback=callback,
+                    )
                 session["status"] = "complete"
                 session["current_skill_content"] = result.get("improved_skill_content", "")
             except Exception as e:
