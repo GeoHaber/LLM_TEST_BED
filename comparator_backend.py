@@ -116,7 +116,11 @@ def scan_gguf_models(dirs: list[str] | None = None) -> list[dict]:
     filename already found in an earlier dir.
     """
     if not dirs:
-        dirs = [os.path.expanduser("~/AI/Models")]
+        try:
+            from zen_core_libs.common.models_root import models_root
+            dirs = [str(models_root())]
+        except ImportError:
+            dirs = [os.path.expanduser("~/AI/Models")]
     models = []
     all_paths = []
     seen: set[str] = set()
