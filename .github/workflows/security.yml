@@ -1,0 +1,26 @@
+name: Security Scan (safe-anything)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  safe-anything:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run safe-anything
+        uses: erkamyaman/safe-anything@34bb303c66df54b33ea17619ed1d793ec2633b0f
+        with:
+          path: "."
+          severity: medium
+          fail-on: critical
+          offline: "false"
