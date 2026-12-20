@@ -736,11 +736,9 @@ class TestModelDirConfig:
 
     def test_env_var_override(self):
         """ZENAI_MODEL_DIR env var should be checked."""
-        # Just verify the code path exists — don't actually set env vars
-        # The class-level list comprehension checks os.environ.get("ZENAI_MODEL_DIR")
         import inspect
 
-        src = inspect.getsource(cb.ComparatorHandler)
+        src = inspect.getsource(cb.ComparatorHandler) + "\n" + inspect.getsource(cb.default_model_dirs)
         assert "ZENAI_MODEL_DIR" in src
 
 

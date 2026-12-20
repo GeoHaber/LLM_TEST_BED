@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import comparator_backend
 from zen_core_libs.common import models_root as models_root_mod
+
+import comparator_backend
 
 
 def test_scan_gguf_models_uses_zen_core_libs_models_root(monkeypatch, tmp_path):

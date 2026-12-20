@@ -1168,23 +1168,33 @@ class TestDownloadJobManagement:
 # ==============================================================================
 
 
+def _read_backend_sources() -> str:
+    paths = [os.path.join(REPO_ROOT, "comparator_backend.py")]
+    comp_dir = os.path.join(REPO_ROOT, "comparator")
+    if os.path.isdir(comp_dir):
+        for fname in sorted(os.listdir(comp_dir)):
+            if fname.endswith(".py"):
+                paths.append(os.path.join(comp_dir, fname))
+    chunks = []
+    for p in paths:
+        with open(p, encoding="utf-8") as f:
+            chunks.append(f.read())
+    return "\n".join(chunks)
+
+
 class TestModelDirConfig:
     """Verify documented vs actual model directory."""
 
     def test_env_var_zenai_model_dir_supported(self):
         """ZENAI_MODEL_DIR env var must be checked by the handler."""
-        src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
-        with open(src_path, encoding="utf-8") as f:
-            src = f.read()
+        src = _read_backend_sources()
         assert "ZENAI_MODEL_DIR" in src, (
             "ZENAI_MODEL_DIR env var must be supported for custom model paths"
         )
 
     def test_fallback_uses_home_ai_models(self):
         """Default model dir must be documented consistently."""
-        src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
-        with open(src_path, encoding="utf-8") as f:
-            src = f.read()
+        src = _read_backend_sources()
         # Backend uses Path.home() / "AI" / "Models"
         assert '"AI"' in src or "'AI'" in src, "Default model dir must reference ~/AI/Models"
 
@@ -1193,15 +1203,15 @@ class TestModelDirConfig:
         readme_path = os.path.join(REPO_ROOT, "README.md")
         with open(readme_path, encoding="utf-8") as f:
             readme = f.read()
-        src_path = os.path.join(REPO_ROOT, "comparator_backend.py")
-        with open(src_path, encoding="utf-8") as f:
-            src = f.read()
-        promised = {
-            r"C:\AI\Models": r'"C:\\AI\\Models"',
+        src = _read_backend_sources()
+        assert r"C:\AI\Models" in readme
+        assert ("models_root" in src or r'"C:\\AI\\Models"' in src or 'Path("C:/Ai/Models")' in src), (
+            r"README promises C:\AI\Models, backend does not resolve it"
+        )
+        for in_readme, in_code in {
             "ZENAI_MODEL_DIR": '"ZENAI_MODEL_DIR"',
             r"%USERPROFILE%\AI\Models": 'Path.home() / "AI" / "Models"',
-        }
-        for in_readme, in_code in promised.items():
+        }.items():
             assert in_readme in readme, f"README no longer mentions {in_readme}"
             assert in_code in src, f"README promises {in_readme}, backend does not scan it"
 

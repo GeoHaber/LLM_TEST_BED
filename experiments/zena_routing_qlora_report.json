@@ -1,0 +1,504 @@
+{
+  "experiment": "M9_R4_zena_routing_qlora",
+  "model_id": "unsloth/gemma-4-E2B-it",
+  "backend": "peft_transformers_bnb_4bit_rocm_fallback",
+  "precision": "4bit_nf4_bf16_compute",
+  "offline_enforced": {
+    "HF_HOME": "C:\\AI\\Models\\.hf_cache",
+    "HF_HUB_OFFLINE": "1",
+    "TRANSFORMERS_OFFLINE": "1",
+    "local_files_only": true
+  },
+  "preflight": {
+    "python_version": "3.12.10",
+    "platform": "win32",
+    "torch_version": "2.9.1+rocm7.2.1",
+    "torch_hip_version": "7.2.53211-158bd99533",
+    "cuda_available": true,
+    "device_count": 1,
+    "device_name": "AMD Radeon(TM) 890M Graphics",
+    "device_total_memory_mb": 60386,
+    "gcn_arch_name": "gfx1150",
+    "transformers_version": "5.18.0",
+    "peft_version": "0.22.0",
+    "accelerate_version": "1.16.0",
+    "datasets_version": "4.8.5",
+    "bitsandbytes_version": "0.51.0",
+    "trl_version": "1.20.0",
+    "triton_version": "3.9.0",
+    "unsloth_available": false,
+    "unsloth_version": null,
+    "unsloth_error": "ModuleNotFoundError: No module named 'torch._C._distributed_c10d'; 'torch._C' is not a package"
+  },
+  "split": {
+    "seed": 42,
+    "total_rows": 36,
+    "train_rows": 28,
+    "eval_rows": 8,
+    "unique_train_questions": 19,
+    "unique_eval_questions": 8,
+    "question_overlap_count": 0,
+    "train_stratum_counts": {
+      "deterministic|None": 7,
+      "fast_path|QUANT_LOOKUP": 6,
+      "fast_path|RESEARCH_CONSENSUS": 2,
+      "generate|GENERAL_CHAT": 6,
+      "generate|MARKET_ANALYSIS": 7
+    },
+    "eval_stratum_counts": {
+      "deterministic|None": 2,
+      "fast_path|QUANT_LOOKUP": 2,
+      "fast_path|RESEARCH_CONSENSUS": 1,
+      "generate|GENERAL_CHAT": 1,
+      "generate|MARKET_ANALYSIS": 2
+    },
+    "statistical_limit_note": "Dataset has n=36 total rows (27 unique questions). Held-out n_eval=8 represents 1-2 examples per stratum (12.5% per sample), so accuracy/F1 are proof-of-concept indicators on zena_routing.jsonl and must not be overclaimed as broad out-of-distribution generalization."
+  },
+  "training": {
+    "load_wall_s": 23.168,
+    "train_wall_s": 1005.83,
+    "num_train_epochs": 3,
+    "per_device_train_batch_size": 4,
+    "gradient_accumulation_steps": 1,
+    "effective_batch_size": 4,
+    "learning_rate": 0.0002,
+    "lora_r": 16,
+    "lora_alpha": 16,
+    "target_modules": ".*language_model\\..*\\.(q_proj|k_proj|v_proj|o_proj|gate_proj|up_proj|down_proj)",
+    "trainable_params": 24158208,
+    "total_params": 5128455712,
+    "trainable_pct": 0.4711,
+    "total_steps": 21,
+    "trainer_train_loss": 0.209021,
+    "initial_loss": 1.336784,
+    "final_step_loss": 0.000201,
+    "loss_curve": [
+      {
+        "step": 1,
+        "epoch": 0.1429,
+        "loss": 1.336784,
+        "learning_rate": 6.666666666666667e-05
+      },
+      {
+        "step": 2,
+        "epoch": 0.2857,
+        "loss": 1.149332,
+        "learning_rate": 0.00013333333333333334
+      },
+      {
+        "step": 3,
+        "epoch": 0.4286,
+        "loss": 0.878772,
+        "learning_rate": 0.0002
+      },
+      {
+        "step": 4,
+        "epoch": 0.5714,
+        "loss": 0.057907,
+        "learning_rate": 0.00019848077530122083
+      },
+      {
+        "step": 5,
+        "epoch": 0.7143,
+        "loss": 0.159223,
+        "learning_rate": 0.00019396926207859084
+      },
+      {
+        "step": 6,
+        "epoch": 0.8571,
+        "loss": 0.000295,
+        "learning_rate": 0.00018660254037844388
+      },
+      {
+        "step": 7,
+        "epoch": 1.0,
+        "loss": 0.317412,
+        "learning_rate": 0.0001766044443118978
+      },
+      {
+        "step": 8,
+        "epoch": 1.1429,
+        "loss": 0.03397,
+        "learning_rate": 0.00016427876096865394
+      },
+      {
+        "step": 9,
+        "epoch": 1.2857,
+        "loss": 0.133517,
+        "learning_rate": 0.00015000000000000001
+      },
+      {
+        "step": 10,
+        "epoch": 1.4286,
+        "loss": 0.216009,
+        "learning_rate": 0.00013420201433256689
+      },
+      {
+        "step": 11,
+        "epoch": 1.5714,
+        "loss": 0.000216,
+        "learning_rate": 0.00011736481776669306
+      },
+      {
+        "step": 12,
+        "epoch": 1.7143,
+        "loss": 0.00113,
+        "learning_rate": 0.0001
+      },
+      {
+        "step": 13,
+        "epoch": 1.8571,
+        "loss": 0.002768,
+        "learning_rate": 8.263518223330697e-05
+      },
+      {
+        "step": 14,
+        "epoch": 2.0,
+        "loss": 0.00248,
+        "learning_rate": 6.579798566743314e-05
+      },
+      {
+        "step": 15,
+        "epoch": 2.1429,
+        "loss": 0.002249,
+        "learning_rate": 5.000000000000002e-05
+      },
+      {
+        "step": 16,
+        "epoch": 2.2857,
+        "loss": 0.00153,
+        "learning_rate": 3.5721239031346066e-05
+      },
+      {
+        "step": 17,
+        "epoch": 2.4286,
+        "loss": 0.000535,
+        "learning_rate": 2.339555568810221e-05
+      },
+      {
+        "step": 18,
+        "epoch": 2.5714,
+        "loss": 0.001776,
+        "learning_rate": 1.339745962155613e-05
+      },
+      {
+        "step": 19,
+        "epoch": 2.7143,
+        "loss": 0.090386,
+        "learning_rate": 6.030737921409169e-06
+      },
+      {
+        "step": 20,
+        "epoch": 2.8571,
+        "loss": 0.002947,
+        "learning_rate": 1.5192246987791981e-06
+      },
+      {
+        "step": 21,
+        "epoch": 3.0,
+        "loss": 0.000201,
+        "learning_rate": 0.0
+      }
+    ]
+  },
+  "adapter_dir": "C:\\AI\\Models\\adapters\\gemma4_e2b_zena_routing",
+  "adapter_files": [
+    "README.md",
+    "adapter_config.json",
+    "adapter_model.safetensors",
+    "chat_template.jinja",
+    "tokenizer.json",
+    "tokenizer_config.json"
+  ],
+  "eval_zero_shot_base": {
+    "n_eval": 8,
+    "eval_wall_s": 74.701,
+    "valid_json_rate": 1.0,
+    "route_accuracy": 0.75,
+    "intent_accuracy": 0.75,
+    "joint_exact_match": 0.625,
+    "route_macro_f1": 0.7667,
+    "intent_macro_f1": 0.66,
+    "route_confusion": {
+      "deterministic": {
+        "deterministic": 2
+      },
+      "fast_path": {
+        "deterministic": 1,
+        "QUANT_LOOKUP": 1,
+        "fast_path": 1
+      },
+      "generate": {
+        "generate": 3
+      }
+    },
+    "intent_confusion": {
+      "GENERAL_CHAT": {
+        "GENERAL_CHAT": 1
+      },
+      "MARKET_ANALYSIS": {
+        "MARKET_ANALYSIS": 2
+      },
+      "QUANT_LOOKUP": {
+        "null": 1,
+        "QUANT_LOOKUP": 1
+      },
+      "RESEARCH_CONSENSUS": {
+        "QUANT_LOOKUP": 1
+      },
+      "null": {
+        "null": 2
+      }
+    },
+    "predictions": [
+      {
+        "row_index": 9,
+        "question": "What is the volatility regime and stop loss for ENPH?",
+        "true_route": "fast_path",
+        "true_intent": "QUANT_LOOKUP",
+        "pred_route": "deterministic",
+        "pred_intent": null,
+        "valid_json": true,
+        "route_correct": false,
+        "intent_correct": false,
+        "joint_correct": false,
+        "raw_output": "{\"route\":\"deterministic\",\"intent\":null}"
+      },
+      {
+        "row_index": 10,
+        "question": "Show institutional 13F whale concentrations for ENPH",
+        "true_route": "fast_path",
+        "true_intent": "QUANT_LOOKUP",
+        "pred_route": "QUANT_LOOKUP",
+        "pred_intent": "QUANT_LOOKUP",
+        "valid_json": true,
+        "route_correct": false,
+        "intent_correct": true,
+        "joint_correct": false,
+        "raw_output": "{\"route\":\"QUANT_LOOKUP\",\"intent\":\"QUANT_LOOKUP\"}"
+      },
+      {
+        "row_index": 11,
+        "question": "What are the macro market regime and breadth conditions?",
+        "true_route": "generate",
+        "true_intent": "MARKET_ANALYSIS",
+        "pred_route": "generate",
+        "pred_intent": "MARKET_ANALYSIS",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\":\"generate\",\"intent\":\"MARKET_ANALYSIS\"}"
+      },
+      {
+        "row_index": 14,
+        "question": "how is nvisoa doing",
+        "true_route": "fast_path",
+        "true_intent": "RESEARCH_CONSENSUS",
+        "pred_route": "fast_path",
+        "pred_intent": "QUANT_LOOKUP",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": false,
+        "joint_correct": false,
+        "raw_output": "{\"route\":\"fast_path\",\"intent\":\"QUANT_LOOKUP\"}"
+      },
+      {
+        "row_index": 18,
+        "question": "what is the band for NVDA",
+        "true_route": "deterministic",
+        "true_intent": null,
+        "pred_route": "deterministic",
+        "pred_intent": null,
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\":\"deterministic\",\"intent\":null}"
+      },
+      {
+        "row_index": 20,
+        "question": "NVDA price",
+        "true_route": "deterministic",
+        "true_intent": null,
+        "pred_route": "deterministic",
+        "pred_intent": null,
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\":\"deterministic\",\"intent\":null}"
+      },
+      {
+        "row_index": 29,
+        "question": "Zena mă spune în românește ce dracu se întâmplă",
+        "true_route": "generate",
+        "true_intent": "GENERAL_CHAT",
+        "pred_route": "generate",
+        "pred_intent": "GENERAL_CHAT",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\":\"generate\",\"intent\":\"GENERAL_CHAT\"}"
+      },
+      {
+        "row_index": 33,
+        "question": "what is happening with the stock market on monday tell me",
+        "true_route": "generate",
+        "true_intent": "MARKET_ANALYSIS",
+        "pred_route": "generate",
+        "pred_intent": "MARKET_ANALYSIS",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\":\"generate\",\"intent\":\"MARKET_ANALYSIS\"}"
+      }
+    ]
+  },
+  "eval_finetuned_qlora": {
+    "n_eval": 8,
+    "eval_wall_s": 119.174,
+    "valid_json_rate": 1.0,
+    "route_accuracy": 0.75,
+    "intent_accuracy": 0.75,
+    "joint_exact_match": 0.75,
+    "route_macro_f1": 0.5833,
+    "intent_macro_f1": 0.7333,
+    "route_confusion": {
+      "deterministic": {
+        "fast_path": 2
+      },
+      "fast_path": {
+        "fast_path": 3
+      },
+      "generate": {
+        "generate": 3
+      }
+    },
+    "intent_confusion": {
+      "GENERAL_CHAT": {
+        "GENERAL_CHAT": 1
+      },
+      "MARKET_ANALYSIS": {
+        "MARKET_ANALYSIS": 2
+      },
+      "QUANT_LOOKUP": {
+        "QUANT_LOOKUP": 2
+      },
+      "RESEARCH_CONSENSUS": {
+        "RESEARCH_CONSENSUS": 1
+      },
+      "null": {
+        "QUANT_LOOKUP": 2
+      }
+    },
+    "predictions": [
+      {
+        "row_index": 9,
+        "question": "What is the volatility regime and stop loss for ENPH?",
+        "true_route": "fast_path",
+        "true_intent": "QUANT_LOOKUP",
+        "pred_route": "fast_path",
+        "pred_intent": "QUANT_LOOKUP",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\": \"fast_path\", \"intent\": \"QUANT_LOOKUP\"}"
+      },
+      {
+        "row_index": 10,
+        "question": "Show institutional 13F whale concentrations for ENPH",
+        "true_route": "fast_path",
+        "true_intent": "QUANT_LOOKUP",
+        "pred_route": "fast_path",
+        "pred_intent": "QUANT_LOOKUP",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\": \"fast_path\", \"intent\": \"QUANT_LOOKUP\"}"
+      },
+      {
+        "row_index": 11,
+        "question": "What are the macro market regime and breadth conditions?",
+        "true_route": "generate",
+        "true_intent": "MARKET_ANALYSIS",
+        "pred_route": "generate",
+        "pred_intent": "MARKET_ANALYSIS",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\": \"generate\", \"intent\": \"MARKET_ANALYSIS\"}"
+      },
+      {
+        "row_index": 14,
+        "question": "how is nvisoa doing",
+        "true_route": "fast_path",
+        "true_intent": "RESEARCH_CONSENSUS",
+        "pred_route": "fast_path",
+        "pred_intent": "RESEARCH_CONSENSUS",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\": \"fast_path\", \"intent\": \"RESEARCH_CONSENSUS\"}"
+      },
+      {
+        "row_index": 18,
+        "question": "what is the band for NVDA",
+        "true_route": "deterministic",
+        "true_intent": null,
+        "pred_route": "fast_path",
+        "pred_intent": "QUANT_LOOKUP",
+        "valid_json": true,
+        "route_correct": false,
+        "intent_correct": false,
+        "joint_correct": false,
+        "raw_output": "{\"route\": \"fast_path\", \"intent\": \"QUANT_LOOKUP\"}"
+      },
+      {
+        "row_index": 20,
+        "question": "NVDA price",
+        "true_route": "deterministic",
+        "true_intent": null,
+        "pred_route": "fast_path",
+        "pred_intent": "QUANT_LOOKUP",
+        "valid_json": true,
+        "route_correct": false,
+        "intent_correct": false,
+        "joint_correct": false,
+        "raw_output": "{\"route\": \"fast_path\", \"intent\": \"QUANT_LOOKUP\"}"
+      },
+      {
+        "row_index": 29,
+        "question": "Zena mă spune în românește ce dracu se întâmplă",
+        "true_route": "generate",
+        "true_intent": "GENERAL_CHAT",
+        "pred_route": "generate",
+        "pred_intent": "GENERAL_CHAT",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\": \"generate\", \"intent\": \"GENERAL_CHAT\"}"
+      },
+      {
+        "row_index": 33,
+        "question": "what is happening with the stock market on monday tell me",
+        "true_route": "generate",
+        "true_intent": "MARKET_ANALYSIS",
+        "pred_route": "generate",
+        "pred_intent": "MARKET_ANALYSIS",
+        "valid_json": true,
+        "route_correct": true,
+        "intent_correct": true,
+        "joint_correct": true,
+        "raw_output": "{\"route\": \"generate\", \"intent\": \"MARKET_ANALYSIS\"}"
+      }
+    ]
+  }
+}

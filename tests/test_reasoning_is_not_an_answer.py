@@ -29,12 +29,17 @@ def test_a_judge_that_only_reasoned_yields_no_score():
 
 
 def test_reasoning_content_is_read_only_by_the_one_helper():
-    src = Path(cb.__file__).read_text(encoding="utf-8")
-    tree = ast.parse(src)
+    root = Path(cb.__file__).resolve().parent
+    files = [Path(cb.__file__)]
+    comp_dir = root / "comparator"
+    if comp_dir.is_dir():
+        files.extend(sorted(comp_dir.glob("*.py")))
     readers = set()
-    for fn in ast.walk(tree):
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for node in ast.walk(fn):
-                if isinstance(node, ast.Constant) and node.value == "reasoning_content":
-                    readers.add(fn.name)
+    for py_file in files:
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for node in ast.walk(fn):
+                    if isinstance(node, ast.Constant) and node.value == "reasoning_content":
+                        readers.add(fn.name)
     assert readers == {"_response_text"}, readers

@@ -162,6 +162,9 @@ class TestModelScanning:
         # Test the filter logic by checking the backend has the exclusion list
         assert hasattr(cb, "scan_models")
         src = open(os.path.join(REPO_ROOT, "comparator_backend.py"), encoding="utf-8").read()
+        disc_path = os.path.join(REPO_ROOT, "comparator", "models_discovery.py")
+        if os.path.isfile(disc_path):
+            src += "\n" + open(disc_path, encoding="utf-8").read()
         assert "i2_s" in src
         assert "_INCOMPATIBLE_QUANT_SUFFIXES" in src
 
