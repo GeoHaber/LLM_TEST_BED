@@ -281,7 +281,9 @@ def _find_local_gguf(
     search_dirs: list[str | Path] | None = None,
 ) -> str | None:
     """Find the first existing local GGUF file matching *candidates* without downloading."""
-    dirs = [Path(d) for d in (search_dirs if search_dirs is not None else _DEFAULT_MODEL_SEARCH_DIRS)]
+    dirs = [
+        Path(d) for d in (search_dirs if search_dirs is not None else _DEFAULT_MODEL_SEARCH_DIRS)
+    ]
     for cand in candidates:
         p = Path(cand)
         if p.is_absolute() and p.is_file():
@@ -341,8 +343,10 @@ def resolve_model_preset(
     if raw.lower().endswith(".gguf"):
         inferred_name = "gemma-4-E2B" if "gemma" in lower else "Qwen3"
         base_preset = MODEL_PRESETS[inferred_name]
-        found_path = str(candidate_path) if candidate_path.is_file() else _find_local_gguf(
-            (candidate_path.name, raw), search_dirs=search_dirs
+        found_path = (
+            str(candidate_path)
+            if candidate_path.is_file()
+            else _find_local_gguf((candidate_path.name, raw), search_dirs=search_dirs)
         )
         return {
             "preset": base_preset,
@@ -382,7 +386,9 @@ def load_jsonl(path: str | Path) -> list[dict[str, Any]]:
         except json.JSONDecodeError as exc:
             raise ValueError(f"Invalid JSON in {file_path}:{lineno}: {exc}") from exc
         if not isinstance(obj, dict):
-            raise ValueError(f"Expected JSON object in {file_path}:{lineno}, got {type(obj).__name__}")
+            raise ValueError(
+                f"Expected JSON object in {file_path}:{lineno}, got {type(obj).__name__}"
+            )
         rows.append(obj)
     return rows
 
@@ -420,8 +426,10 @@ def format_chat_prompt(
         messages.append({"role": "assistant", "content": asst_clean})
 
     if chat_template == "gemma":
-        user_body = messages[0]["content"] if len(messages) == 1 or messages[0]["role"] == "user" else (
-            f"{messages[0]['content']}\n\n{messages[1]['content']}"
+        user_body = (
+            messages[0]["content"]
+            if len(messages) == 1 or messages[0]["role"] == "user"
+            else (f"{messages[0]['content']}\n\n{messages[1]['content']}")
         )
         prompt = f"<start_of_turn>user\n{user_body}<end_of_turn>\n<start_of_turn>model\n"
         text = f"{prompt}{asst_clean}<end_of_turn>" if asst_clean else prompt
@@ -525,7 +533,7 @@ def build_dpo_records(
             continue
         try:
             margin = float(raw.get("margin", 0.0) or 0.0)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             margin = 0.0
         if margin < min_margin:
             continue
@@ -665,7 +673,7 @@ def _fetch_json(url: str, timeout_s: float = 0.75) -> dict[str, Any] | None:
                 return None
             payload = json.loads(resp.read().decode("utf-8"))
             return payload if isinstance(payload, dict) else None
-    except (urllib.error.URLError, OSError, TimeoutError, ValueError):
+    except urllib.error.URLError, OSError, TimeoutError, ValueError:
         return None
 
 
@@ -700,7 +708,7 @@ def probe_service_health(
         try:
             if float(vram_free_mb) < float(os.environ.get("ZEN_TESTBED_MIN_VRAM_MB", "2048")):
                 vram_busy = True
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             pass
 
     prio_active = bool(prio.get("active"))
@@ -746,8 +754,10 @@ def check_governor_gate(
     ignore_governor: bool | None = None,
 ) -> dict[str, Any]:
     """Consult both ``zen_core_libs.resource.governor`` and ``:8800`` VRAM/health state."""
-    bypass = _is_env_truthy("ZEN_TESTBED_IGNORE_GOVERNOR") if ignore_governor is None else bool(
-        ignore_governor
+    bypass = (
+        _is_env_truthy("ZEN_TESTBED_IGNORE_GOVERNOR")
+        if ignore_governor is None
+        else bool(ignore_governor)
     )
 
     gov_yield = False
@@ -824,9 +834,7 @@ def governor_lease(
 ) -> Iterator[dict[str, Any]]:
     """Context manager enforcing governor yield check + ``claim_priority``/``release_priority``."""
     deadline = time.monotonic() + max(0.0, float(wait_s))
-    gate = check_governor_gate(
-        app=app, service_url=service_url, ignore_governor=ignore_governor
-    )
+    gate = check_governor_gate(app=app, service_url=service_url, ignore_governor=ignore_governor)
     while gate["should_yield"] and time.monotonic() < deadline:
         time.sleep(min(0.25, max(0.01, deadline - time.monotonic())))
         gate = check_governor_gate(
@@ -947,7 +955,9 @@ def build_gguf_export_commands(
     quant_upper = (quantization or "Q4_K_M").strip().upper()
     quant_out = out_dir / f"{model_name}-{quant_upper}.gguf"
 
-    export_bin = find_llama_binary("llama-export-lora.exe", search_dirs=bin_dirs) or "llama-export-lora"
+    export_bin = (
+        find_llama_binary("llama-export-lora.exe", search_dirs=bin_dirs) or "llama-export-lora"
+    )
     quant_bin = find_llama_binary("llama-quantize.exe", search_dirs=bin_dirs) or "llama-quantize"
 
     export_cmd = [
@@ -1065,9 +1075,7 @@ def plan_training(
 ) -> dict[str, Any]:
     """Produce a complete offline training, governor, and GGUF export plan."""
     profile_obj = get_domain_profile(config.profile) if config.profile else None
-    preset_key = config.preset or (
-        profile_obj.recommended_preset if profile_obj else "gemma-4-E2B"
-    )
+    preset_key = config.preset or (profile_obj.recommended_preset if profile_obj else "gemma-4-E2B")
     resolved = resolve_model_preset(preset_key, search_dirs=config.search_dirs)
     preset_obj: ModelPreset = resolved["preset"]
 
@@ -1097,9 +1105,7 @@ def plan_training(
 
     gguf_plan = None
     if config.export_gguf and local_gguf:
-        lora_gguf = config.lora_gguf_path or str(
-            Path(config.output_dir) / "adapter-lora.gguf"
-        )
+        lora_gguf = config.lora_gguf_path or str(Path(config.output_dir) / "adapter-lora.gguf")
         gguf_plan = build_gguf_export_commands(
             local_gguf,
             lora_gguf,
@@ -1436,15 +1442,15 @@ def run_training(
     """Run Skill Lab LoRA SFT / DPO training with governor protection."""
     mode = (config.mode or "sft").strip().lower()
     if mode not in ("sft", "dpo", "sft+dpo"):
-        raise ValueError(f"Unsupported training mode {config.mode!r}; expected sft, dpo, or sft+dpo")
+        raise ValueError(
+            f"Unsupported training mode {config.mode!r}; expected sft, dpo, or sft+dpo"
+        )
 
     if config.dry_run:
         return plan_training(config, feedback_rows=feedback_rows)
 
     profile_obj = get_domain_profile(config.profile) if config.profile else None
-    preset_key = config.preset or (
-        profile_obj.recommended_preset if profile_obj else "gemma-4-E2B"
-    )
+    preset_key = config.preset or (profile_obj.recommended_preset if profile_obj else "gemma-4-E2B")
     resolved = resolve_model_preset(preset_key, search_dirs=config.search_dirs)
     preset_obj: ModelPreset = resolved["preset"]
     base_model = config.base_model or resolved["hf_model_id"]
@@ -1520,8 +1526,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--session-id", default=None, help="Optional Skill Lab session ID")
     parser.add_argument("--output-dir", default="skill_trainer_out", help="Output directory")
     parser.add_argument("--base-model", default=None, help="Override HF model ID or local path")
-    parser.add_argument("--local-gguf", dest="local_gguf_path", default=None, help="Local base GGUF")
-    parser.add_argument("--lora-gguf", dest="lora_gguf_path", default=None, help="LoRA GGUF adapter")
+    parser.add_argument(
+        "--local-gguf", dest="local_gguf_path", default=None, help="Local base GGUF"
+    )
+    parser.add_argument(
+        "--lora-gguf", dest="lora_gguf_path", default=None, help="LoRA GGUF adapter"
+    )
     parser.add_argument("--quantization", default="Q4_K_M", help="Target GGUF quant (e.g. Q4_K_M)")
     parser.add_argument("--max-steps", type=int, default=20)
     parser.add_argument("--dry-run", action="store_true", help="Plan and validate without training")
@@ -1531,7 +1541,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=None,
         help="Bypass zen_core_libs.resource.governor / :8800 checks",
     )
-    parser.add_argument("--check-governor", action="store_true", help="Print governor status and exit")
+    parser.add_argument(
+        "--check-governor", action="store_true", help="Print governor status and exit"
+    )
     parser.add_argument("--list-profiles", action="store_true", help="List domain target profiles")
     parser.add_argument("--list-presets", action="store_true", help="List model presets")
     parser.add_argument("--service-url", default=None)

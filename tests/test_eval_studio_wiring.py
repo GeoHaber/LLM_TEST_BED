@@ -14,11 +14,11 @@ import urllib.request
 import uuid
 import zipfile
 
-from conftest import SUITE_URL
 from test_frontend_xss import APP_JS, HTML, NODE, _js_function, _read
 
 import skill_optimizer as so
 import zen_eval
+from conftest import SUITE_URL
 
 
 def _call(method, path, payload=None):

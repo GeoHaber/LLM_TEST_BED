@@ -50,9 +50,8 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 # ── test server ────────────────────────────────────────────────────────────────
-from conftest import SUITE_PORT, wait_for_job  # noqa: E402
-
 import comparator_backend as cb  # noqa: E402
+from conftest import SUITE_PORT, wait_for_job  # noqa: E402
 
 _TEST_PORT = SUITE_PORT
 _BASE = f"http://127.0.0.1:{_TEST_PORT}"
@@ -1205,9 +1204,9 @@ class TestModelDirConfig:
             readme = f.read()
         src = _read_backend_sources()
         assert r"C:\AI\Models" in readme
-        assert ("models_root" in src or r'"C:\\AI\\Models"' in src or 'Path("C:/Ai/Models")' in src), (
-            r"README promises C:\AI\Models, backend does not resolve it"
-        )
+        assert (
+            "models_root" in src or r'"C:\\AI\\Models"' in src or 'Path("C:/Ai/Models")' in src
+        ), r"README promises C:\AI\Models, backend does not resolve it"
         for in_readme, in_code in {
             "ZENAI_MODEL_DIR": '"ZENAI_MODEL_DIR"',
             r"%USERPROFILE%\AI\Models": 'Path.home() / "AI" / "Models"',

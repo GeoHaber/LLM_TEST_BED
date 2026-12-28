@@ -40,6 +40,19 @@ ignore = [
     "E501",   # line too long — handled by formatter
 ]
 
+[tool.ruff.lint.isort]
+known-first-party = [
+    "_patch_catalog",
+    "benchmark_14_models",
+    "comparator",
+    "comparator_backend",
+    "conftest",
+    "download_model",
+    "skill_optimizer",
+    "stress_test_parallel",
+    "zen_eval",
+]
+
 [tool.ruff.format]
 quote-style = "double"
 indent-style = "space"

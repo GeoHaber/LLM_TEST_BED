@@ -2,9 +2,8 @@
 used to start pip in the test venv on every run (a llama.cpp source build
 that outlived pytest)."""
 
-from conftest import wait_until
-
 import comparator_backend as cb
+from conftest import wait_until
 
 
 def _install(cmd: str) -> dict:

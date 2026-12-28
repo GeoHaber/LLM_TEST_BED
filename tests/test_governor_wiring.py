@@ -168,7 +168,11 @@ class TestGovernorYieldAndBypass:
         assert built[0]["n_threads"] <= 2
 
     def test_ignore_governor_env_bypasses_yield(
-        self, isolated_governor_files, mock_8800_server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+        self,
+        isolated_governor_files,
+        mock_8800_server,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
     ):
         gov_mod = isolated_governor_files["gov_mod"]
         gov_mod.claim_priority(app="market_ai", duration_s=60.0, reason="live_trading")

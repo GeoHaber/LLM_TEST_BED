@@ -18,12 +18,12 @@ import urllib.request
 from pathlib import Path
 
 import pytest
-from conftest import SUITE_URL, wait_for_job
 
 import _patch_catalog
 import benchmark_14_models as b14
 import comparator_backend as cb
 import stress_test_parallel as stp
+from conftest import SUITE_URL, wait_for_job
 
 
 def _post(path: str, payload: dict) -> tuple[int, dict]:

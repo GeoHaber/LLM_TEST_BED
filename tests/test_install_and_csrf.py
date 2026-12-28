@@ -10,9 +10,9 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import SUITE_URL
 
 import comparator_backend as cb
+from conftest import SUITE_URL
 
 
 def _post(path, payload, content_type="application/json"):

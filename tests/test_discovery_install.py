@@ -25,9 +25,8 @@ import urllib.request
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-from conftest import SUITE_PORT, wait_for_job  # noqa: E402
-
 import comparator_backend as cb  # noqa: E402
+from conftest import SUITE_PORT, wait_for_job  # noqa: E402
 
 TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"
@@ -738,7 +737,11 @@ class TestModelDirConfig:
         """ZENAI_MODEL_DIR env var should be checked."""
         import inspect
 
-        src = inspect.getsource(cb.ComparatorHandler) + "\n" + inspect.getsource(cb.default_model_dirs)
+        src = (
+            inspect.getsource(cb.ComparatorHandler)
+            + "\n"
+            + inspect.getsource(cb.default_model_dirs)
+        )
         assert "ZENAI_MODEL_DIR" in src
 
 

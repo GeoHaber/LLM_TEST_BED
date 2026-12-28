@@ -57,9 +57,8 @@ HTML_PATH = os.path.join(REPO_ROOT, "model_comparator.html")
 sys.path.insert(0, REPO_ROOT)
 
 # ── test server ──────────────────────────────────────────────────────────────
-from conftest import SUITE_PORT  # noqa: E402
-
 import comparator_backend as cb  # noqa: E402
+from conftest import SUITE_PORT  # noqa: E402
 
 _PORT = SUITE_PORT
 _BASE = f"http://127.0.0.1:{_PORT}"

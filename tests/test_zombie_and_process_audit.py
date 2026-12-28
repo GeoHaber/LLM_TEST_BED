@@ -19,9 +19,8 @@ from frontend_source import frontend_source
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
-from conftest import SUITE_PORT  # noqa: E402
-
 import comparator_backend as cb  # noqa: E402
+from conftest import SUITE_PORT  # noqa: E402
 
 TEST_PORT = SUITE_PORT
 TEST_URL = f"http://127.0.0.1:{TEST_PORT}"

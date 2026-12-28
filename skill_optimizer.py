@@ -961,7 +961,9 @@ def collect_skill_lab_trajectories(
                 continue
             dpo_records.append(
                 {
-                    "prompt": str(pair.get("prompt", "") or default_prompt or "Improve skill prompt"),
+                    "prompt": str(
+                        pair.get("prompt", "") or default_prompt or "Improve skill prompt"
+                    ),
                     "chosen": chosen,
                     "rejected": rejected,
                     "margin": float(pair.get("margin", 0.0) or 0.0),
@@ -982,7 +984,7 @@ def collect_skill_lab_trajectories(
                 raw_score = row.get("auto_score", 0.0)
             try:
                 score = float(raw_score)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 continue
             judge_name = str(row.get("judge_name", "") or "skill_eval")
             instr = system_prompt or f"Respond accurately for evaluation profile '{judge_name}'."

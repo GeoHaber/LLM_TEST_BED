@@ -94,8 +94,18 @@ class TestSkillLabTrajectoryExport:
 
     def test_export_feedback_trajectories_standalone(self, tmp_path: Path):
         rows = [
-            {"judge_name": "nl_sql", "prompt": "Count beds", "response": "SELECT COUNT(*) FROM bed_situation", "auto_score": 8.5},
-            {"judge_name": "nl_sql", "prompt": "Count beds", "response": "DROP TABLE bed_situation;", "auto_score": 1.0},
+            {
+                "judge_name": "nl_sql",
+                "prompt": "Count beds",
+                "response": "SELECT COUNT(*) FROM bed_situation",
+                "auto_score": 8.5,
+            },
+            {
+                "judge_name": "nl_sql",
+                "prompt": "Count beds",
+                "response": "DROP TABLE bed_situation;",
+                "auto_score": 1.0,
+            },
         ]
         res = so.export_feedback_trajectories(rows, tmp_path / "fb")
         assert res["sft_count"] == 1
@@ -150,7 +160,11 @@ class TestPresetsProfilesAndDatasets:
 
     def test_sft_formatting_folds_system_for_gemma_and_keeps_system_for_qwen3(self):
         examples = [
-            {"instruction": "Classify input", "input": "Buy crypto now!", "output": "CRYPTO_OR_SCAM_SPAM"}
+            {
+                "instruction": "Classify input",
+                "input": "Buy crypto now!",
+                "output": "CRYPTO_OR_SCAM_SPAM",
+            }
         ]
         gemma_recs = st.build_sft_records(
             examples,
@@ -173,7 +187,12 @@ class TestPresetsProfilesAndDatasets:
 
     def test_dpo_formatting_and_margin_filtering(self):
         pairs = [
-            {"prompt": "Triage XRAY-DOC-CALLER", "chosen": "Fix stale docstring", "rejected": "Ignore", "margin": 12.0},
+            {
+                "prompt": "Triage XRAY-DOC-CALLER",
+                "chosen": "Fix stale docstring",
+                "rejected": "Ignore",
+                "margin": 12.0,
+            },
             {"prompt": "Low margin", "chosen": "A", "rejected": "B", "margin": 0.5},
             {"prompt": "Identical", "chosen": "Same", "rejected": "Same", "margin": 9.0},
         ]
@@ -231,7 +250,14 @@ class TestLazyBackendsAndGGUFExport:
         )
         dpo = st.write_jsonl(
             tmp_path / "dpo.jsonl",
-            [{"prompt": "triage", "chosen": "LIVE_MARKET_DATA", "rejected": "ABSTAIN", "margin": 4.0}],
+            [
+                {
+                    "prompt": "triage",
+                    "chosen": "LIVE_MARKET_DATA",
+                    "rejected": "ABSTAIN",
+                    "margin": 4.0,
+                }
+            ],
         )
 
         fake_model = MagicMock()
@@ -248,8 +274,12 @@ class TestLazyBackendsAndGGUFExport:
             DPOTrainer=MagicMock(return_value=dpo_trainer_inst),
             DPOConfig=MagicMock(return_value=types.SimpleNamespace()),
         )
-        fake_datasets = types.SimpleNamespace(Dataset=types.SimpleNamespace(from_list=lambda rows: rows))
-        fake_transformers = types.SimpleNamespace(TrainingArguments=MagicMock(return_value=types.SimpleNamespace()))
+        fake_datasets = types.SimpleNamespace(
+            Dataset=types.SimpleNamespace(from_list=lambda rows: rows)
+        )
+        fake_transformers = types.SimpleNamespace(
+            TrainingArguments=MagicMock(return_value=types.SimpleNamespace())
+        )
 
         monkeypatch.setitem(sys.modules, "unsloth", fake_unsloth)
         monkeypatch.setitem(sys.modules, "trl", fake_trl)
@@ -281,7 +311,13 @@ class TestLazyBackendsAndGGUFExport:
     ):
         sft = st.write_jsonl(
             tmp_path / "sft.jsonl",
-            [{"instruction": "filter", "input": "Buy now 50% off #ad", "output": "PRODUCT_AD_OR_AFFILIATE"}],
+            [
+                {
+                    "instruction": "filter",
+                    "input": "Buy now 50% off #ad",
+                    "output": "PRODUCT_AD_OR_AFFILIATE",
+                }
+            ],
         )
         fake_model = MagicMock()
         fake_tok = MagicMock()
@@ -290,7 +326,9 @@ class TestLazyBackendsAndGGUFExport:
         sft_inst = MagicMock()
 
         fake_transformers = types.SimpleNamespace(
-            AutoModelForCausalLM=types.SimpleNamespace(from_pretrained=MagicMock(return_value=fake_model)),
+            AutoModelForCausalLM=types.SimpleNamespace(
+                from_pretrained=MagicMock(return_value=fake_model)
+            ),
             AutoTokenizer=types.SimpleNamespace(from_pretrained=MagicMock(return_value=fake_tok)),
             TrainingArguments=MagicMock(return_value=types.SimpleNamespace()),
         )
@@ -303,7 +341,9 @@ class TestLazyBackendsAndGGUFExport:
             DPOTrainer=MagicMock(),
             DPOConfig=MagicMock(),
         )
-        fake_datasets = types.SimpleNamespace(Dataset=types.SimpleNamespace(from_list=lambda rows: rows))
+        fake_datasets = types.SimpleNamespace(
+            Dataset=types.SimpleNamespace(from_list=lambda rows: rows)
+        )
 
         monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
         monkeypatch.setitem(sys.modules, "peft", fake_peft)
@@ -344,7 +384,12 @@ class TestLazyBackendsAndGGUFExport:
         )
         assert cmds["export_bin_found"] is True
         assert cmds["quantize_bin_found"] is True
-        assert cmds["export_cmd"][1:5] == ["-m", str(tmp_path / "base.gguf"), "--lora", str(tmp_path / "lora.gguf")]
+        assert cmds["export_cmd"][1:5] == [
+            "-m",
+            str(tmp_path / "base.gguf"),
+            "--lora",
+            str(tmp_path / "lora.gguf"),
+        ]
         assert cmds["quantize_cmd"][-1] == "Q4_K_M"
 
         called = []
@@ -363,7 +408,9 @@ class TestLazyBackendsAndGGUFExport:
         assert out["status"] == "exported"
         assert len(called) == 2
 
-    def test_gguf_export_missing_binary_raises_dependency_error(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def test_gguf_export_missing_binary_raises_dependency_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setattr(st.shutil, "which", lambda _name: None)
         with pytest.raises(st.TrainerDependencyError, match="llama-export-lora"):
             st.export_gguf_adapter(

@@ -9,10 +9,10 @@ import os
 import struct
 import threading
 
-from conftest import START_GGUF_FILL, SUITE_STORE, wait_until
 from zen_core_libs.llm import gguf_utils
 
 import comparator_backend as cb
+from conftest import START_GGUF_FILL, SUITE_STORE, wait_until
 
 
 def _gguf_str(s: str) -> bytes:
