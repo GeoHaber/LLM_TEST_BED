@@ -9,6 +9,8 @@ on:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    env:
+      HAS_ZCL_TOKEN: ${{ secrets.ZEN_CORE_LIB_TOKEN != '' }}
     defaults:
       run:
         # Mirror the local layout: zen_core_libs is a sibling checkout (../zen_core_libs).
@@ -24,8 +26,8 @@ jobs:
           # zen_core_libs requires >=3.14; the local .venv is 3.14 too.
           python-version: "3.14"
 
-      - name: Install lint tools
-        run: pip install ruff==0.15.6 bandit==1.9.4
+      - name: Install lint and standalone test tools
+        run: pip install ruff==0.15.6 bandit==1.9.4 pytest==9.0.2
 
       - name: Ruff lint
         run: ruff check .
@@ -36,20 +38,34 @@ jobs:
       - name: Bandit security
         run: bandit -r comparator_backend.py comparator/*.py zen_eval.py skill_optimizer.py adk_optimizer.py download_model.py benchmark_14_models.py stress_test_parallel.py -ll
 
+      - name: Byte-compile Python modules and tests
+        run: python -m compileall -q comparator_backend.py comparator zen_eval.py skill_optimizer.py adk_optimizer.py download_model.py benchmark_14_models.py stress_test_parallel.py tests
+
+      - name: Run standalone XSS tests (no zen_core_libs required)
+        run: pytest --noconftest tests/test_frontend_xss.py -q --tb=short -p no:cacheprovider
+
       # zen_core_libs is private: the repo secret ZEN_CORE_LIB_TOKEN must hold a
-      # read-only token for GeoHaber/ZEN_CORE_LIB.
+      # read-only token for GeoHaber/ZEN_CORE_LIB to run full integration tests.
       - uses: actions/checkout@v4
+        if: env.HAS_ZCL_TOKEN == 'true'
         with:
           repository: GeoHaber/ZEN_CORE_LIB
           token: ${{ secrets.ZEN_CORE_LIB_TOKEN }}
           path: zen_core_libs
 
       - name: Install dependencies
+        if: env.HAS_ZCL_TOKEN == 'true'
         # Test deps only: the suite never loads llama-cpp-python (a native build).
         run: pip install ../zen_core_libs psutil==7.2.1 "huggingface-hub>=1.0,<2.0" pytest==9.0.2 pyright==1.1.410
 
       - name: Pyright type check
+        if: env.HAS_ZCL_TOKEN == 'true'
         run: pyright comparator_backend.py comparator/*.py zen_eval.py skill_optimizer.py adk_optimizer.py download_model.py benchmark_14_models.py stress_test_parallel.py
 
       - name: Pytest
+        if: env.HAS_ZCL_TOKEN == 'true'
         run: pytest tests/ -q --tb=short -p no:cacheprovider
+
+      - name: Notice when ZEN_CORE_LIB_TOKEN is unset
+        if: env.HAS_ZCL_TOKEN != 'true'
+        run: echo "::notice::ZEN_CORE_LIB_TOKEN secret is not configured; skipped private ZEN_CORE_LIB checkout, pyright, and full pytest. Add a read-only PAT secret named ZEN_CORE_LIB_TOKEN to enable full integration tests."
